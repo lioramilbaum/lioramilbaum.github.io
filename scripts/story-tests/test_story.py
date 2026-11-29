@@ -526,6 +526,183 @@ class SecretScanTest(unittest.TestCase):
         )
 
 
+class ReasonFilterTest(unittest.TestCase):
+    WITHHELD = "the reason was withheld because it may hold a secret"
+    EMPTY = "the reason has no printable text"
+    SHA = "0123456789abcdef" * 2 + "01234567"
+
+    def test_each_secret_pattern_is_withheld(self):
+        # Keyed by pattern index, so a pattern with no sample, or a sample that is not that pattern, fails here.
+        samples = {
+            0: [fake("gh" + letter + "_", 36, "aZ9") for letter in "pousr"],
+            1: [fake("github_pat_", 22, "aZ_9")],
+            2: [fake("sk-ant-", 20, "aZ-_9")],
+            3: [fake(prefix, 16, "AZ09") for prefix in ("AKIA", "ASIA")],
+            4: [header("RSA")],
+        }
+        self.assertEqual(sorted(samples), list(range(len(story.SECRET_PATTERNS))))
+        for index, texts in samples.items():
+            for text in texts:
+                with self.subTest(pattern=story.SECRET_PATTERNS[index][0], text=text[:8]):
+                    self.assertEqual(story.find_secret(text), story.SECRET_PATTERNS[index][0])
+                    self.assertEqual(story.filter_reason("before " + text + " after"), self.WITHHELD)
+                    self.assertEqual(story.filter_reason(text), self.WITHHELD)
+
+    def test_a_key_run_is_withheld(self):
+        run = fake("", 40, "Ab/+")
+        self.assertEqual(story.filter_reason("before " + run + " after"), self.WITHHELD)
+
+    def test_a_key_run_next_to_punctuation_is_withheld(self):
+        run = fake("", 40, "Ab/+")
+        for text in ("key=" + run, "token:" + run, "'" + run + "'", "(" + run + ")", run + ".", run + "=="):
+            with self.subTest(text=text[:6]):
+                self.assertEqual(story.filter_reason(text), self.WITHHELD)
+
+    def test_a_sha_and_a_39_character_run_are_kept(self):
+        run = fake("", 39, "Ab/+")
+        self.assertEqual(story.filter_reason(self.SHA), self.SHA)
+        self.assertEqual(story.filter_reason("see " + self.SHA), "see " + self.SHA)
+        self.assertEqual(story.filter_reason(run), run)
+
+    def test_a_reason_over_200_characters_is_cut_to_200(self):
+        text = "word " * 39 + "wordxy"
+        self.assertEqual(len(text), 201)
+        self.assertEqual(story.filter_reason(text), text[:200])
+
+    def test_a_reason_of_exactly_200_characters_is_unchanged(self):
+        text = "word " * 39 + "wordx"
+        self.assertEqual(len(text), 200)
+        self.assertEqual(story.filter_reason(text), text)
+
+    def test_a_cut_that_lands_on_a_space_keeps_that_space(self):
+        # The cut comes after the trim, so the 200th character is kept even when it is a space.
+        text = "x" * 39 + (" " + "y" * 39) * 4 + " z"
+        self.assertEqual(len(text), 201)
+        self.assertEqual(text[199], " ")
+        self.assertEqual(story.filter_reason(text), text[:200])
+        self.assertEqual(story.filter_reason(text)[-1], " ")
+
+    def test_key_runs_that_are_not_a_lowercase_sha_are_withheld(self):
+        cases = (
+            fake("", 40, "Ab/+"),
+            fake("", 40, "0123456789abcdef+/"),
+            self.SHA + "0",
+            "0123456789abcdef" * 4,
+            self.SHA.upper(),
+            "commit/" + self.SHA,
+        )
+        for text in cases:
+            with self.subTest(text=text):
+                self.assertEqual(story.filter_reason(text), self.WITHHELD)
+
+    def test_a_key_run_with_a_dash_or_underscore_is_withheld(self):
+        for text in (fake("", 40, "Ab-"), fake("", 40, "Ab_")):
+            with self.subTest(text=text[:4]):
+                self.assertIn(text[2], "-_")
+                self.assertEqual(story.filter_reason(text), self.WITHHELD)
+
+    def test_every_printable_character_counts_toward_a_run_and_a_sha_as_listed(self):
+        for code in range(0x21, 0x7F):
+            char = chr(code)
+            key = char.isalnum() or char in "+/_-"
+            for base, kept in (("z", not key), ("0", not key or char in "0123456789abcdef")):
+                text = base * 39 + char
+                with self.subTest(base=base, char=char):
+                    self.assertEqual(story.filter_reason(text), text if kept else self.WITHHELD)
+
+    def test_every_key_run_is_checked_not_only_the_first_or_the_last(self):
+        run = fake("", 40, "Ab/+")
+        cases = (
+            self.SHA + " " + run,
+            run + " " + self.SHA,
+            self.SHA + " " + run + " " + self.SHA,
+        )
+        for text in cases:
+            with self.subTest(text=text[:8]):
+                self.assertEqual(story.filter_reason(text), self.WITHHELD)
+
+    def test_the_exact_output_drops_a_non_ascii_letter_and_collapses_whitespace(self):
+        self.assertEqual(story.filter_reason("café\tau\n\n lait"), "caf au lait")
+
+    def test_control_and_invisible_characters_are_dropped(self):
+        self.assertEqual(story.filter_reason("a\x00b\x07c\x7fd\x85e\u200bf"), "abcdef")
+        self.assertEqual(story.filter_reason("a\xa0b"), "ab")
+
+    def test_characters_above_u00ff_are_dropped(self):
+        self.assertEqual(story.filter_reason("a\u0100\u00a0\u2003\u202e\u3000\ufeff\U0001f511b"), "ab")
+
+    def test_a_dropped_character_between_spaces_leaves_one_space(self):
+        self.assertEqual(story.filter_reason("a é b"), "a b")
+
+    def test_every_character_is_joined_kept_or_dropped_as_the_allow_list_says(self):
+        for code in range(256):
+            char = chr(code)
+            with self.subTest(code=code):
+                if char in "\t\n\x0b\x0c\r ":
+                    expected = "a b"
+                elif 0x21 <= code <= 0x7e:
+                    expected = "a" + char + "b"
+                else:
+                    expected = "ab"
+                self.assertEqual(story.filter_reason("a" + char + "b"), expected)
+
+    def test_a_pattern_split_by_a_dropped_character_is_withheld(self):
+        token = fake("gh" + "p_", 36, "aZ9")
+        self.assertEqual(story.filter_reason(token[:10] + "é" + token[10:]), self.WITHHELD)
+        self.assertEqual(story.filter_reason(token[:10] + "\x00" + token[10:]), self.WITHHELD)
+
+    def test_a_token_past_position_190_is_withheld_before_the_cut(self):
+        token = fake("gh" + "p_", 36, "aZ9")
+        text = "x " * 95 + token + " y" * 15
+        self.assertEqual(len(text), 260)
+        self.assertEqual(story.filter_reason(text), self.WITHHELD)
+
+    def test_a_short_token_split_by_a_dropped_character_is_withheld(self):
+        # Shorter than 40 characters, so KEY_RUN does not withhold it: only the pattern check can.
+        token = fake("AKIA", 16, "AZ09")
+        for dropped in ("é", "\x00", "\xa0"):
+            with self.subTest(dropped=dropped):
+                self.assertEqual(story.filter_reason(token[:10] + dropped + token[10:]), self.WITHHELD)
+
+    def test_a_short_token_straddling_position_200_is_withheld_before_the_cut(self):
+        token = fake("AKIA", 16, "AZ09")
+        text = "x " * 95 + token + " y" * 15
+        self.assertLess(text.index(token), 200)
+        self.assertGreater(text.index(token) + len(token), 200)
+        self.assertEqual(story.filter_reason(text), self.WITHHELD)
+
+    def test_a_key_run_straddling_position_200_is_withheld_before_the_cut(self):
+        run = fake("", 40, "Ab/+")
+        text = "x " * 90 + run + " y"
+        self.assertEqual(story.filter_reason(text), self.WITHHELD)
+
+    def test_a_token_behind_many_dropped_characters_is_withheld_before_the_cut(self):
+        # A cut of the raw reason before cleaning (for example reason[:300]) would remove the token, so the check must run on the whole reason.
+        self.assertEqual(story.filter_reason("é" * 1000 + fake("AKIA", 16, "AZ09")), self.WITHHELD)
+
+    def test_a_sha_followed_by_a_dropped_character_and_letters_is_withheld(self):
+        self.assertEqual(story.filter_reason(self.SHA + "é" + "abc"), self.WITHHELD)
+
+    def test_a_private_key_header_with_a_newline_between_words_is_withheld(self):
+        text = "before " + header("RSA").replace("BEGIN RSA", "BEGIN\nRSA")
+        self.assertEqual(story.filter_reason(text), self.WITHHELD)
+
+    def test_empty_results_say_there_is_no_printable_text(self):
+        for text in ("", " \t\n", "éé"):
+            with self.subTest(text=text):
+                self.assertEqual(story.filter_reason(text), self.EMPTY)
+
+    def test_a_non_string_is_refused_with_a_fixed_message(self):
+        for value in (None, b"XYZ-123", 1):
+            with self.subTest(type=type(value).__name__):
+                with self.assertRaises(TypeError) as raised:
+                    story.filter_reason(value)
+                self.assertEqual(str(raised.exception), "filter_reason: reason must be a string")
+
+    def test_the_text_is_trimmed(self):
+        self.assertEqual(story.filter_reason(" a "), "a")
+
+
 class StoryJsGuardTest(unittest.TestCase):
     def test_fixture_was_generated_from_this_story_js(self):
         with open(STORY_JS, "rb") as handle:

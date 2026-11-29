@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Command-line entry point for the story workflow. It reads a request and prints its marker; the intent checks, the body builder and the token scan are not yet called from main, and the model call and filing come later."""
+"""Command-line entry point for the story workflow. It reads a request and prints its marker; the intent checks, the body builder, the token scan and the reason filter are not yet called from main, and the model call and filing come later."""
 from __future__ import annotations
 
 import errno
@@ -22,7 +22,7 @@ HEADING = re.compile("#{1,6}(?:[" + re.escape(JS_WHITESPACE) + "]|\\Z)")
 DELIMITER = re.compile(r"-----(BEGIN|END) STORY (TITLE|BODY)")
 # Control characters and line separators, escaped in a message so that it stays one line.
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
-# The design's Safety token patterns (#166); #176 will reuse this list.
+# The design's Safety token patterns (#166); find_secret and filter_reason (#176) both use this list.
 SECRET_PATTERNS = (
     ("a GitHub token (gh[pousr]_)", re.compile(r"gh[pousr]_[A-Za-z0-9]{36}")),
     ("a GitHub fine-grained token (github_pat_)", re.compile(r"github_pat_[A-Za-z0-9_]{22}")),
@@ -31,6 +31,15 @@ SECRET_PATTERNS = (
     ("a private-key header", re.compile(r"-----BEGIN[ A-Z0-9]{0,100} PRIVATE KEY-----")),
 )
 SECRET_VALUE = "a secret value"
+REASON_MAX = 200
+# Neither printable ASCII nor ASCII whitespace: dropped from a reason, so non-ASCII whitespace joins the words it split.
+REASON_DROP = re.compile(r"[^\t\n\x0b\x0c\r\x20-\x7e]")
+REASON_SPACE = re.compile(r"[\t\n\x0b\x0c\r ]+")
+# A run of key characters, as a base64 or token body is written. A run of 40 or more that is not a lowercase SHA is withheld.
+KEY_RUN = re.compile(r"[A-Za-z0-9+/_-]{40,}")
+HEX_SHA = re.compile(r"[0-9a-f]{40}")
+REASON_WITHHELD = "the reason was withheld because it may hold a secret"
+REASON_EMPTY = "the reason has no printable text"
 
 
 class StoryError(Exception):
@@ -159,6 +168,20 @@ def find_secret(text: str, values: list[str] | tuple[str, ...] | set[str] | froz
         if value in text:
             return SECRET_VALUE
     return None
+
+
+# The reason a refusal shows, cut to one printable line (#176). The text is cleaned, then checked whole, before the cut,
+# so a token that the cut would split is still found. No values are passed, so only the patterns and key runs are checked.
+# Nothing calls it yet.
+def filter_reason(reason: str) -> str:
+    if not isinstance(reason, str):
+        raise TypeError("filter_reason: reason must be a string")
+    cleaned = REASON_SPACE.sub(" ", REASON_DROP.sub("", reason)).strip(" ")
+    if find_secret(cleaned) is not None or any(not HEX_SHA.fullmatch(run) for run in KEY_RUN.findall(cleaned)):
+        return REASON_WITHHELD
+    if not cleaned:
+        return REASON_EMPTY
+    return cleaned[:REASON_MAX]
 
 
 def _one_line(value: str) -> str:
