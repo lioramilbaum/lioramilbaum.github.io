@@ -1,16 +1,21 @@
 """Unit tests for scripts/story.py, run by scripts/test-story.sh under a coverage gate (AGENTS.md rule 8)."""
 
+import errno
 import hashlib
 import io
 import json
 import os
 import re
 import runpy
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout, suppress
 from unittest import mock
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -713,3 +718,404 @@ class StoryJsGuardTest(unittest.TestCase):
             FIXTURE["source"]["blob"],
             "story.js changed since the fixture was generated: port the change to scripts/story.py, then regenerate the fixture with the generator in the #173 pull request description; never edit the blob hash by hand",
         )
+
+
+SENTINEL_STORY = "sentinel-story-token-value"
+SENTINEL_CLAUDE = "sentinel-claude-token-value"
+STUBS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stubs")
+NO_REPO = "gh: the call does not name lioramilbaum/lioramilbaum.github.io"
+WITHHELD = "gh exited with status 1: the reason was withheld because it may hold a secret"
+# Seconds a call may take to return after its timeout or interrupt. The timeout tests use a 2 s timeout, and the stub's
+# foreground sleep is 60, so a call that waits for the stub instead of killing its group takes far longer than this.
+HANG_LIMIT = 10
+HANG_TIMEOUT = 2
+
+
+def read_pid(path):
+    """The pid a stub or child wrote to path, or None when the file is not there yet."""
+    try:
+        with open(path, encoding="ascii") as handle:
+            return int(handle.read())
+    except FileNotFoundError:
+        return None
+
+
+class GhTest(TempCase):
+    def setUp(self):
+        super().setUp()
+        # Only the variables the tests need: with the real environment cleared, a failure cannot run the real gh or log its token.
+        patch = mock.patch.dict(
+            os.environ,
+            {
+                "PATH": STUBS + os.pathsep + os.environ.get("PATH", ""),
+                "STUB_GH_DIR": self.dir,
+                "STORY_CLAUDE_OAUTH_TOKEN": SENTINEL_STORY,
+                "CLAUDE_CODE_OAUTH_TOKEN": SENTINEL_CLAUDE,
+            },
+            clear=True,
+        )
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.assertEqual(shutil.which("gh"), os.path.join(STUBS, "gh"))
+
+    def stub(self, name, data):
+        with open(os.path.join(self.dir, name), "wb") as handle:
+            handle.write(data)
+
+    def calls(self):
+        base = os.path.join(self.dir, "calls")
+        if not os.path.isdir(base):
+            return []
+        recorded = []
+        for index in range(len(os.listdir(base))):
+            folder = os.path.join(base, str(index))
+            record = {}
+            for name in ("argv", "env", "cwd", "stdin"):
+                with open(os.path.join(folder, name), "rb") as handle:
+                    record[name] = handle.read()
+            recorded.append(record)
+        return recorded
+
+    def argv(self, call):
+        return [arg.decode("utf-8") for arg in call["argv"].split(b"\0")[:-1]]
+
+    def assertGhError(self, call, message):
+        with self.assertRaises(story.GhError) as raised:
+            call()
+        self.assertEqual(str(raised.exception), message)
+
+    def assertRefused(self, call):
+        with self.assertRaises(ValueError) as raised:
+            call()
+        self.assertEqual(str(raised.exception), NO_REPO)
+
+    def assertGone(self, pid):
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            if time.monotonic() >= deadline:
+                self.fail(f"process {pid} is still alive 5 seconds after its call ended")
+            time.sleep(0.05)
+
+    def hang_and_grandchild(self):
+        self.stub("hang", b"")
+        return story.gh(["api", f"repos/{story.REPO}/x"], timeout=HANG_TIMEOUT)
+
+    def grandchild_pid(self):
+        """The stub's grandchild pid, with its kill registered, or None when the stub never started one."""
+        try:
+            with open(os.path.join(self.dir, "grandchild.pid"), encoding="ascii") as handle:
+                pid = int(handle.read())
+        except FileNotFoundError:
+            return None
+        self.addCleanup(self.kill_if_alive, pid)
+        return pid
+
+    def kill_if_alive(self, pid):
+        with suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+    def assertHangKilled(self, call, message):
+        """A call that hangs must raise GhError with message, return within HANG_LIMIT seconds, and leave no grandchild.
+
+        The grandchild's kill is registered in the finally, before any assertion, so a failure leaves no 600-second grandchild; the stub's shell or its 60-second sleep may run on until the sleep ends.
+        """
+        started = time.monotonic()
+        try:
+            with self.assertRaises(story.GhError) as raised:
+                call()
+        finally:
+            elapsed = time.monotonic() - started
+            pid = self.grandchild_pid()
+        self.assertEqual(str(raised.exception), message)
+        self.assertLess(elapsed, HANG_LIMIT, "the call waited for the stub instead of killing its process group")
+        self.assertIsNotNone(pid, "the stub never started its grandchild")
+        self.assertGone(pid)
+
+    def test_every_call_names_the_repo_except_auth_token(self):
+        self.stub("stdout", b"{}\n")
+        story.gh(["api", f"repos/{story.REPO}/issues"])
+        story.gh(["api", "graphql", "-f", f"query=repo:{story.REPO} is:pr"])
+        story.gh_auth_token()
+        self.assertRefused(lambda: story.gh(["api", "user"]))
+        self.assertRefused(lambda: story.gh(["api", f"repos/{story.REPO}.evil/x"]))
+        self.assertEqual(
+            [self.argv(call) for call in self.calls()],
+            [
+                ["api", f"repos/{story.REPO}/issues"],
+                ["api", "graphql", "-f", f"query=repo:{story.REPO} is:pr"],
+                ["auth", "token"],
+            ],
+        )
+
+    def test_a_refused_call_runs_nothing(self):
+        self.assertRefused(lambda: story.gh(["api", "user"]))
+        self.assertEqual(self.calls(), [])
+
+    def test_a_repo_name_inside_a_longer_name_does_not_count(self):
+        for argument in (f"x{story.REPO}", f"{story.REPO}x", f"{story.REPO}-x", f"a.{story.REPO}"):
+            with self.subTest(argument=argument):
+                self.assertIsNone(story.REPO_NAMED.search(argument))
+
+    def test_a_success_returns_the_parsed_json(self):
+        self.stub("stdout", b'{"ok": true}')
+        self.assertEqual(story.gh(["api", f"repos/{story.REPO}/x"]), {"ok": True})
+
+    def test_a_timed_out_call_kills_its_process_group(self):
+        self.assertHangKilled(self.hang_and_grandchild, "gh timed out after 2 seconds")
+
+    def test_a_timeout_is_killed_by_the_group_even_when_the_kill_finds_no_group(self):
+        real_killpg = os.killpg
+
+        def kill_then_report_gone(pid, sig):
+            real_killpg(pid, sig)
+            raise ProcessLookupError
+
+        self.stub("hang", b"")
+        with mock.patch.object(story.os, "killpg", side_effect=kill_then_report_gone):
+            self.assertHangKilled(lambda: story.gh(["api", f"repos/{story.REPO}/x"], timeout=HANG_TIMEOUT), "gh timed out after 2 seconds")
+
+    def test_default_timeouts_are_30_seconds_for_gh_and_auth_token(self):
+        with mock.patch.object(story, "run_command", return_value=subprocess.CompletedProcess([], 0, b"{}", b"")) as run:
+            story.gh(["api", f"repos/{story.REPO}/x"])
+        self.assertEqual(run.call_args.kwargs["timeout"], 30)
+        with mock.patch.object(story, "run_command", return_value=subprocess.CompletedProcess([], 0, b"token\n", b"")) as run:
+            story.gh_auth_token()
+        self.assertEqual(run.call_args.kwargs["timeout"], 30)
+
+    def test_auth_token_passes_its_timeout_on(self):
+        with mock.patch.object(story, "run_command", return_value=subprocess.CompletedProcess([], 0, b"token\n", b"")) as run:
+            self.assertEqual(story.gh_auth_token(timeout=2), "token")
+        self.assertEqual(run.call_args.kwargs["timeout"], 2)
+
+    def test_a_timed_out_auth_token_call_kills_its_process_group(self):
+        self.stub("hang", b"")
+        self.assertHangKilled(lambda: story.gh_auth_token(timeout=HANG_TIMEOUT), "gh auth token timed out after 2 seconds")
+
+    def test_a_refused_kill_of_an_exited_child_keeps_the_timeout(self):
+        # On macOS, killpg on a group that holds only an unreaped zombie fails with EPERM. The child has exited here, so
+        # the timeout that ended the call is what propagates, not the refused kill.
+        def exit_then_time_out(proc, *args, **kwargs):
+            proc.wait()
+            raise subprocess.TimeoutExpired(["gh"], 30)
+
+        refused = PermissionError(errno.EPERM, os.strerror(errno.EPERM))
+        with mock.patch.object(story.os, "killpg", side_effect=refused) as killpg, mock.patch.object(
+            subprocess.Popen, "communicate", autospec=True, side_effect=exit_then_time_out
+        ):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                story.run_command([sys.executable, "-c", "pass"], timeout=HANG_TIMEOUT, env=dict(os.environ))
+        self.assertEqual(killpg.call_count, 1)
+
+    def test_a_refused_kill_of_a_running_child_is_raised(self):
+        real_killpg = os.killpg
+        children = []
+
+        def time_out_while_running(proc, *args, **kwargs):
+            children.append(proc.pid)
+            raise subprocess.TimeoutExpired(["gh"], 30)
+
+        def kill_then_refuse(pid, sig):
+            # The real kill lets Popen.__exit__ return at once; the refusal is the case under test.
+            real_killpg(pid, sig)
+            raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
+
+        # poll() is patched to say the child still runs, so the refusal is not treated as an exited child.
+        with mock.patch.object(subprocess.Popen, "poll", return_value=None), mock.patch.object(
+            story.os, "killpg", side_effect=kill_then_refuse
+        ), mock.patch.object(subprocess.Popen, "communicate", autospec=True, side_effect=time_out_while_running):
+            with self.assertRaises(PermissionError) as raised:
+                story.run_command([sys.executable, "-c", "import time; time.sleep(60)"], timeout=HANG_TIMEOUT, env=dict(os.environ))
+        self.assertEqual(raised.exception.errno, errno.EPERM)
+        self.assertEqual(len(children), 1)
+        self.assertGone(children[0])
+
+    def test_a_descendant_that_left_the_group_does_not_hold_the_call(self):
+        # The child starts a descendant in its own session, which keeps the pipes open after the child is killed.
+        # Only wait() returns then, so a communicate() after the kill would wait for the descendant's pipes.
+        # The descendant can be killed only once its pid file exists, so it sleeps 60 seconds, well above HANG_LIMIT,
+        # and a leak is bounded by that.
+        script = (
+            "import os, subprocess, sys, time\n"
+            "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True)\n"
+            "with open(sys.argv[1] + '.tmp', 'w', encoding='ascii') as handle:\n"
+            "    handle.write(str(p.pid))\n"
+            "os.rename(sys.argv[1] + '.tmp', sys.argv[1])\n"
+            "time.sleep(60)\n"
+        )
+        pid_file = os.path.join(self.dir, "descendant.pid")
+
+        def kill_descendant_if_it_holds_the_call():
+            pid = read_pid(pid_file)
+            if pid is not None:
+                self.kill_if_alive(pid)
+
+        # Ends a stuck call after HANG_LIMIT seconds, so a runner that waits on the pipes fails the elapsed check below.
+        unstick = threading.Timer(HANG_LIMIT, kill_descendant_if_it_holds_the_call)
+        started = time.monotonic()
+        unstick.start()
+        try:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                story.run_command([sys.executable, "-c", script, pid_file], timeout=HANG_TIMEOUT, env=dict(os.environ))
+        finally:
+            unstick.cancel()
+            elapsed = time.monotonic() - started
+            pid = read_pid(pid_file)
+            if pid is not None:
+                self.addCleanup(self.kill_if_alive, pid)
+        self.assertLess(elapsed, HANG_LIMIT, "the call waited for a descendant's pipes instead of returning after the kill")
+        self.assertIsNotNone(pid, "the child never started its descendant")
+
+    def test_a_missing_gh_is_refused_with_the_cause(self):
+        empty = os.path.join(self.dir, "empty")
+        os.mkdir(empty)
+        with mock.patch.dict(os.environ, {"PATH": empty}):
+            self.assertGhError(lambda: story.gh(["api", f"repos/{story.REPO}/x"]), "cannot run gh: No such file or directory")
+
+    def test_a_non_zero_exit_names_gh_s_first_error_line(self):
+        self.stub("exit", b"1")
+        self.stub("stderr", b"\n  HTTP 404: Not Found\nnext\n")
+        self.assertGhError(lambda: story.gh(["api", f"repos/{story.REPO}/x"]), "gh exited with status 1: HTTP 404: Not Found")
+
+    def test_an_empty_stderr_says_there_is_no_printable_text(self):
+        self.stub("exit", b"1")
+        self.assertGhError(lambda: story.gh(["api", f"repos/{story.REPO}/x"]), "gh exited with status 1: the reason has no printable text")
+
+    def test_a_token_shaped_first_line_is_withheld(self):
+        self.stub("exit", b"1")
+        self.stub("stderr", b"ghp_" + b"A" * 36 + b"\nnext\n")
+        self.assertGhError(lambda: story.gh(["api", f"repos/{story.REPO}/x"]), WITHHELD)
+
+    def test_invalid_utf8_in_stderr_is_replaced_then_dropped(self):
+        self.stub("exit", b"1")
+        self.stub("stderr", b"\xffboom\n")
+        self.assertGhError(lambda: story.gh(["api", f"repos/{story.REPO}/x"]), "gh exited with status 1: boom")
+
+    def test_a_token_split_by_a_line_separator_is_withheld(self):
+        # str.splitlines() cuts at these separators, so the first half of the token would be shown; only "\n" ends a line.
+        for separator in ("\u2028", "\u2029", "\x85", "\x1c", "\x1d", "\x1e"):
+            with self.subTest(separator=hex(ord(separator))):
+                self.stub("exit", b"1")
+                self.stub("stderr", ("bad header " + fake("gh" + "p_", 20, "A") + separator + fake("", 16, "B") + "\n").encode("utf-8"))
+                self.assertGhError(lambda: story.gh(["api", f"repos/{story.REPO}/x"]), WITHHELD)
+
+    def test_a_crlf_first_line_has_no_carriage_return(self):
+        self.stub("exit", b"1")
+        self.stub("stderr", b"HTTP 404: Not Found\r\nnext\r\n")
+        self.assertGhError(lambda: story.gh(["api", f"repos/{story.REPO}/x"]), "gh exited with status 1: HTTP 404: Not Found")
+
+    def test_output_that_is_not_json_is_refused(self):
+        self.stub("stdout", b"not json")
+        self.assertGhError(lambda: story.gh(["api", f"repos/{story.REPO}/x"]), "gh printed output that is not JSON")
+
+    def test_empty_output_is_refused_as_not_json(self):
+        self.assertGhError(lambda: story.gh(["api", f"repos/{story.REPO}/x"]), "gh printed output that is not JSON")
+
+    def test_invalid_utf8_output_is_refused_as_not_json(self):
+        self.stub("stdout", b"\xff")
+        self.assertGhError(lambda: story.gh(["api", f"repos/{story.REPO}/x"]), "gh printed output that is not JSON")
+
+    def test_a_failing_auth_token_is_refused_with_its_reason(self):
+        self.stub("exit", b"1")
+        self.stub("stderr", b"not logged in\n")
+        self.assertGhError(story.gh_auth_token, "gh auth token exited with status 1: not logged in")
+
+    def test_an_empty_auth_token_is_refused(self):
+        self.stub("stdout", b"\n")
+        self.assertGhError(story.gh_auth_token, "gh auth token printed no token")
+
+    def test_an_auth_token_that_is_not_utf8_is_refused(self):
+        self.stub("stdout", b"\xff")
+        self.assertGhError(story.gh_auth_token, "gh auth token printed output that is not UTF-8")
+
+    def test_an_auth_token_is_returned_stripped(self):
+        self.stub("stdout", b"value\n")
+        self.assertEqual(story.gh_auth_token(), "value")
+
+    def test_the_child_gets_no_claude_token_and_the_stub_dir_is_kept(self):
+        self.stub("stdout", b"{}")
+        story.gh(["api", f"repos/{story.REPO}/x"])
+        story.gh_auth_token()
+        self.assertEqual(len(self.calls()), 2)
+        for call in self.calls():
+            env = call["env"].decode("utf-8")
+            lines = env.splitlines()
+            with self.subTest(argv=self.argv(call)):
+                for name in story.CLAUDE_TOKEN_VARS:
+                    self.assertFalse(any(line.startswith(name + "=") for line in lines))
+                self.assertNotIn(SENTINEL_STORY, env)
+                self.assertNotIn(SENTINEL_CLAUDE, env)
+                self.assertIn(f"STUB_GH_DIR={self.dir}", lines)
+
+    def test_run_command_starts_the_child_in_the_given_directory(self):
+        story.run_command(["gh", "api", f"repos/{story.REPO}/x"], timeout=5, env=dict(os.environ), cwd=self.dir)
+        self.assertEqual(self.calls()[0]["cwd"].decode("utf-8").strip(), os.path.realpath(self.dir))
+
+    def test_an_interrupted_call_kills_its_process_group(self):
+        for error in (KeyboardInterrupt, RuntimeError):
+            with self.subTest(error=error.__name__):
+                with suppress(FileNotFoundError):
+                    os.remove(os.path.join(self.dir, "grandchild.pid"))
+
+                children = []
+
+                def raise_once_the_grandchild_runs(proc, *args, error=error):
+                    children.append(proc)
+                    deadline = time.monotonic() + 5
+                    while not os.path.exists(os.path.join(self.dir, "grandchild.pid")):
+                        if time.monotonic() >= deadline:
+                            raise AssertionError("the stub never started its grandchild")
+                        time.sleep(0.05)
+                    if error is KeyboardInterrupt:
+                        # The real communicate() leaves this at 0 after a KeyboardInterrupt, having used up its brief wait,
+                        # so Popen.__exit__ does not wait for the child. The mock would otherwise leave the 0.25 s default.
+                        proc._sigint_wait_secs = 0
+                    raise error
+
+                self.stub("hang", b"")
+                started = time.monotonic()
+                try:
+                    with mock.patch.object(subprocess.Popen, "communicate", autospec=True, side_effect=raise_once_the_grandchild_runs):
+                        with self.assertRaises(error):
+                            story.run_command(["gh", "api"], timeout=30, env=dict(os.environ))
+                finally:
+                    elapsed = time.monotonic() - started
+                    pid = self.grandchild_pid()
+                self.assertLess(elapsed, HANG_LIMIT, "the interrupted call waited for the stub instead of killing its process group")
+                self.assertIsNotNone(pid, "the stub never started its grandchild")
+                self.assertGone(pid)
+                # The child is reaped: returncode is set only by a wait() or poll(), so an unreaped zombie leaves it None.
+                self.assertEqual(len(children), 1)
+                self.assertEqual(children[0].returncode, -signal.SIGKILL)
+
+    def test_gh_inherits_the_working_directory(self):
+        self.stub("stdout", b"{}")
+        story.gh(["api", f"repos/{story.REPO}/x"])
+        self.assertEqual(self.calls()[0]["cwd"].decode("utf-8").strip(), os.path.realpath(os.getcwd()))
+
+    def test_stdin_bytes_reach_the_child_and_none_gives_an_empty_stdin(self):
+        result = story.run_command(["gh", "api"], timeout=5, env=dict(os.environ), stdin=b"payload\n")
+        self.assertEqual((result.returncode, self.calls()[0]["stdin"]), (0, b"payload\n"))
+        # The child must get /dev/null, not this process's stdin: a pipe with sentinel bytes and its write end closed stands in for it.
+        # fd 0 must be open here, so the test cannot pass vacuously when the runner starts with stdin closed.
+        os.fstat(0)
+        read_end, write_end = os.pipe()
+        os.write(write_end, b"sentinel-stdin")
+        os.close(write_end)
+        saved = os.dup(0)
+        try:
+            os.dup2(read_end, 0)
+            os.close(read_end)
+            story.run_command(["gh", "api"], timeout=5, env=dict(os.environ))
+        finally:
+            os.dup2(saved, 0)
+            os.close(saved)
+        self.assertEqual(self.calls()[1]["stdin"], b"")
+
+    def test_gh_passes_its_stdin_to_the_child(self):
+        self.stub("stdout", b"{}")
+        story.gh(["api", f"repos/{story.REPO}/x"], stdin=b"body")
+        self.assertEqual(self.calls()[0]["stdin"], b"body")

@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Command-line entry point for the story workflow. It reads a request and prints its marker; the intent checks, the body builder, the token scan and the reason filter are not yet called from main, and the model call and filing come later."""
+"""Command-line entry point for the story workflow. It reads a request and prints its marker; the intent checks, the body builder, the token scan, the reason filter, the subprocess runner and the gh wrapper are not yet called from main, and the model call and filing come later."""
 from __future__ import annotations
 
+import contextlib
 import errno
+import json
 import os
 import re
+import signal
+import subprocess
 import sys
 from typing import NoReturn
 
@@ -40,6 +44,12 @@ KEY_RUN = re.compile(r"[A-Za-z0-9+/_-]{40,}")
 HEX_SHA = re.compile(r"[0-9a-f]{40}")
 REASON_WITHHELD = "the reason was withheld because it may hold a secret"
 REASON_EMPTY = "the reason has no printable text"
+# The gh wrapper (#178): every gh call is killed after GH_TIMEOUT seconds unless the caller gives another limit.
+GH_TIMEOUT = 30
+# The Claude tokens, which no gh child may inherit.
+CLAUDE_TOKEN_VARS = ("STORY_CLAUDE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
+# The repo named as a whole word: a repo with a longer name, such as REPO.evil, does not count.
+REPO_NAMED = re.compile(r"(?<![\w.-])" + re.escape(REPO) + r"(?![\w.-])")
 
 
 class StoryError(Exception):
@@ -186,6 +196,95 @@ def filter_reason(reason: str) -> str:
 
 def _one_line(value: str) -> str:
     return CONTROL.sub(lambda m: m.group().encode("unicode_escape").decode("ascii"), value)
+
+
+# The subprocess runner (#178): every child runs in its own process group, so a timeout kills the whole group.
+# Nothing calls it from main yet.
+def run_command(argv: list[str], *, timeout: float, env: dict[str, str], cwd: str | None = None, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+    with subprocess.Popen(
+        argv,
+        env=env,
+        cwd=cwd,
+        start_new_session=True,
+        stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    ) as proc:
+        try:
+            out, err = proc.communicate(stdin, timeout)
+        except BaseException:
+            # Any exit before the child ends (a timeout, or an interrupt) kills the group: the child runs in its own
+            # session, so it would survive a KeyboardInterrupt (communicate and Popen.__exit__ together wait only briefly
+            # for the child on one, then give up), and for any other exception Popen.__exit__ would wait for it unbounded.
+            # SIGTERM and SIGHUP to this process with the default handlers are not covered here (left to #202 and #208).
+            # The group, not only the child: a grandchild that still holds the pipes would otherwise outlive the call.
+            with contextlib.suppress(ProcessLookupError):
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except PermissionError:
+                    # macOS refuses the kill with EPERM when the group holds only an unreaped zombie (the child exited, and
+                    # a grandchild that left the group still holds a pipe). That is not a failure, so the original exception
+                    # propagates; a child that is still running means the kill was refused for a real reason, so it is raised.
+                    # That re-raised PermissionError surfaces only after the child exits on its own, because Popen.__exit__ waits.
+                    if proc.poll() is None:
+                        raise
+            # Reap the child here: after a real KeyboardInterrupt, communicate() has already used up the brief wait, so
+            # Popen.__exit__ would not wait at all. wait(), not communicate(), so a pipe that a grandchild holds open cannot
+            # hang the call.
+            proc.wait()
+            raise
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
+class GhError(StoryError):
+    """A gh call that failed: its message is the cause line, as one line. The caller adds what it was doing."""
+
+
+# gh's first non-blank stderr line, or "" when there is none. Invalid UTF-8 is replaced, then filter_reason drops it.
+# Only "\n" ends a line: str.splitlines() also cuts at U+2028, U+0085 and U+001C-U+001E, which would show part of a token.
+def _first_line(data: bytes) -> str:
+    for line in data.decode("utf-8", errors="replace").split("\n"):
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+# Runs one gh-or-auth command with the Claude tokens removed from its environment, and returns its stdout.
+def _gh_run(args: list[str], label: str, timeout: float, stdin: bytes | None) -> bytes:
+    env = {name: value for name, value in os.environ.items() if name not in CLAUDE_TOKEN_VARS}
+    try:
+        result = run_command(["gh", *args], timeout=timeout, env=env, stdin=stdin)
+    except OSError as exc:
+        raise GhError(f"cannot run {label}: {exc.strerror}") from exc
+    except subprocess.TimeoutExpired:
+        raise GhError(f"{label} timed out after {timeout:g} seconds") from None
+    if result.returncode != 0:
+        raise GhError(f"{label} exited with status {result.returncode}: {filter_reason(_first_line(result.stderr))}")
+    return result.stdout
+
+
+# Every gh call names the repo (a ValueError, with nothing run, when it does not) and prints one JSON document.
+def gh(args: list[str], *, timeout: float = GH_TIMEOUT, stdin: bytes | None = None) -> object:
+    if not any(REPO_NAMED.search(arg) for arg in args):
+        raise ValueError(f"gh: the call does not name {REPO}")
+    data = _gh_run(args, "gh", timeout, stdin)
+    try:
+        return json.loads(data)
+    except ValueError as exc:
+        raise GhError("gh printed output that is not JSON") from exc
+
+
+# The value of `gh auth token`, for the token scan (#177). It names no repo, as the only call that does not.
+def gh_auth_token(timeout: float = GH_TIMEOUT) -> str:
+    data = _gh_run(["auth", "token"], "gh auth token", timeout, None)
+    try:
+        value = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise GhError("gh auth token printed output that is not UTF-8") from None
+    value = value.strip()
+    if not value:
+        raise GhError("gh auth token printed no token")
+    return value
 
 
 # The request is read as bytes and decoded strictly, so a byte-order mark is trimmed as JavaScript trims it.
