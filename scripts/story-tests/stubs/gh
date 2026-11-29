@@ -1,0 +1,34 @@
+#!/bin/sh
+# A stand-in for gh, first on PATH in scripts/story-tests/test_story.py. Each call is recorded in calls/N under
+# $STUB_GH_DIR (argv, env, cwd and stdin), then it replays the stdout, stderr and exit files there when they exist.
+# A hang file starts a grandchild, writes its pid to grandchild.pid, and sleeps in the foreground, so a timeout
+# can be tested against the whole process group. The grandchild sleeps 600 seconds and the foreground 60, so a
+# grandchild that outlives the call is seen, and a call that waits for it is caught by the test's time limit.
+# The pid is written under a temporary name and renamed, so a reader never sees it half-written.
+set -eu
+dir=$STUB_GH_DIR
+n=0
+while [ -d "$dir/calls/$n" ]; do
+  n=$((n + 1))
+done
+mkdir -p "$dir/calls/$n"
+printf '%s\0' "$@" > "$dir/calls/$n/argv"
+env > "$dir/calls/$n/env"
+pwd -P > "$dir/calls/$n/cwd"
+cat > "$dir/calls/$n/stdin"
+if [ -f "$dir/hang" ]; then
+  sleep 600 &
+  echo $! > "$dir/grandchild.tmp"
+  mv "$dir/grandchild.tmp" "$dir/grandchild.pid"
+  sleep 60
+fi
+if [ -f "$dir/stdout" ]; then
+  cat "$dir/stdout"
+fi
+if [ -f "$dir/stderr" ]; then
+  cat "$dir/stderr" >&2
+fi
+if [ -f "$dir/exit" ]; then
+  exit "$(cat "$dir/exit")"
+fi
+exit 0
