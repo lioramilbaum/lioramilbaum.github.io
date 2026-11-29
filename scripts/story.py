@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Command-line entry point for the story workflow. It reads a request and prints its marker; the intent checks and the body builder are not yet called from main, and the model call and filing come later."""
+"""Command-line entry point for the story workflow. It reads a request and prints its marker; the intent checks, the body builder and the token scan are not yet called from main, and the model call and filing come later."""
 from __future__ import annotations
 
 import errno
@@ -22,6 +22,15 @@ HEADING = re.compile("#{1,6}(?:[" + re.escape(JS_WHITESPACE) + "]|\\Z)")
 DELIMITER = re.compile(r"-----(BEGIN|END) STORY (TITLE|BODY)")
 # Control characters and line separators, escaped in a message so that it stays one line.
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+# The design's Safety token patterns (#166); #176 will reuse this list.
+SECRET_PATTERNS = (
+    ("a GitHub token (gh[pousr]_)", re.compile(r"gh[pousr]_[A-Za-z0-9]{36}")),
+    ("a GitHub fine-grained token (github_pat_)", re.compile(r"github_pat_[A-Za-z0-9_]{22}")),
+    ("an Anthropic key (sk-ant-)", re.compile(r"sk-ant-[A-Za-z0-9_-]{20}")),
+    ("an AWS access key ID (AKIA or ASIA)", re.compile(r"(?:AKIA|ASIA)[A-Z0-9]{16}")),
+    ("a private-key header", re.compile(r"-----BEGIN[ A-Z0-9]{0,100} PRIVATE KEY-----")),
+)
+SECRET_VALUE = "a secret value"
 
 
 class StoryError(Exception):
@@ -132,6 +141,24 @@ def issue_body(intent: dict, marker: str) -> str:
         marker,
     ]
     return "\n".join(lines)
+
+
+# The token scan for issue and comment text. The issue and comment posts (#206 and #195) will refuse text it finds;
+# main does not call this yet. It does no I/O, and its result names the pattern or SECRET_VALUE, never the matched text.
+# An empty value counts as found, since "" is in every text: an empty secret fails closed (AGENTS.md rule 11).
+# The values must be a list, tuple, set or frozenset (an allow-list): any other type, such as a str, bytes, a dict,
+# a dict view or a generator, raises TypeError before any pattern is checked, with a fixed message that names none
+# of the values, so an input this check cannot read never reads clean.
+def find_secret(text: str, values: list[str] | tuple[str, ...] | set[str] | frozenset[str] = ()) -> str | None:
+    if not isinstance(values, (list, tuple, set, frozenset)):
+        raise TypeError("find_secret: values must be a list, tuple, set or frozenset of strings")
+    for name, pattern in SECRET_PATTERNS:
+        if pattern.search(text):
+            return name
+    for value in values:
+        if value in text:
+            return SECRET_VALUE
+    return None
 
 
 def _one_line(value: str) -> str:

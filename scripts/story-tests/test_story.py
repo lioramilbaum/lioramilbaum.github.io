@@ -353,6 +353,179 @@ for case in FIXTURE["refusals"]:
     setattr(IntentTest, method, refusal_test(case))
 
 
+def fake(prefix, count, alphabet="A1"):
+    # Built at run time so that no token-shaped string or key header is written out in this file.
+    return prefix + (alphabet * count)[:count]
+
+
+def header(*words):
+    return "-----BEGIN" + "".join(" " + word for word in words) + " PRIVATE KEY-----"
+
+
+class SecretScanTest(unittest.TestCase):
+    REFUSED = "find_secret: values must be a list, tuple, set or frozenset of strings"
+
+    def assertFound(self, text, name, values=(), token=None):
+        result = story.find_secret(text, values)
+        self.assertEqual(result, name)
+        if token is not None:
+            self.assertNotIn(token, result)
+
+    def test_each_gh_prefix_is_found_inside_text(self):
+        for letter in "pousr":
+            with self.subTest(letter=letter):
+                token = fake("gh" + letter + "_", 36, "aZ9")
+                self.assertFound("see " + token + " here", story.SECRET_PATTERNS[0][0], token=token)
+
+    def test_github_pat_is_found_inside_text(self):
+        token = fake("github_pat_", 22, "aZ_9")
+        self.assertFound("x " + token + " y", story.SECRET_PATTERNS[1][0], token=token)
+
+    def test_anthropic_key_with_dash_and_underscore_is_found(self):
+        token = fake("sk-ant-", 20, "aZ-_9")
+        self.assertFound("x " + token + " y", story.SECRET_PATTERNS[2][0], token=token)
+
+    def test_aws_key_ids_are_found(self):
+        for prefix in ("AKIA", "ASIA"):
+            with self.subTest(prefix=prefix):
+                token = fake(prefix, 16, "AZ09")
+                self.assertFound("key " + token, story.SECRET_PATTERNS[3][0], token=token)
+
+    def test_private_key_headers_are_found(self):
+        for words in ((), ("RSA",), ("OPENSSH",), ("ENCRYPTED",), ("EC",), ("SSH2", "ENCRYPTED")):
+            with self.subTest(words=words):
+                text = "before\n" + header(*words) + "\nbody"
+                self.assertFound(text, story.SECRET_PATTERNS[4][0])
+
+    def test_a_longer_token_is_found(self):
+        token = fake("gh" + "p_", 37)
+        self.assertFound(token, story.SECRET_PATTERNS[0][0], token=token)
+
+    def test_one_character_short_is_not_found(self):
+        cases = (
+            ("gh" + "p_", 35, "AB9"),
+            ("github_pat_", 21, "AB9_"),
+            ("sk-ant-", 19, "AB9-_"),
+            ("AKIA", 15, "AB9"),
+        )
+        for prefix, count, alphabet in cases:
+            short = fake(prefix, count, alphabet)
+            for text in (short + " ", short):
+                with self.subTest(text=text):
+                    self.assertIsNone(story.find_secret(text))
+
+    def test_near_misses_are_not_found(self):
+        near = (
+            fake("gh" + "x_", 36),
+            fake("AKIA", 15, "AB9") + "p",
+            "-----BEGIN" + " PUBLIC" + " KEY-----",
+            "-----BEGIN" + " CERTIFICATE" + "-----",
+            "-----BEGIN" + " RSA" + " PRIVATE KEY" + "----",
+        )
+        for text in near:
+            with self.subTest(text=text):
+                self.assertIsNone(story.find_secret(text))
+
+    def test_hex_digests_are_not_found(self):
+        sha = "0123456789abcdef" * 2 + "01234567"
+        digest = "0123456789abcdef" * 4
+        for value in (sha, sha.upper(), digest, digest.upper()):
+            with self.subTest(value=value):
+                self.assertIsNone(story.find_secret(value))
+                self.assertIsNone(story.find_secret(value, ["unrelated value"]))
+
+    def test_a_passed_value_is_found(self):
+        text = "the value is XYZ-123 here"
+        self.assertFound(text, story.SECRET_VALUE, values=["XYZ-123"], token="XYZ-123")
+
+    def test_the_same_text_without_values_is_not_found(self):
+        self.assertIsNone(story.find_secret("the value is XYZ-123 here", ()))
+
+    def test_the_second_value_is_found(self):
+        self.assertFound("alpha beta", story.SECRET_VALUE, values=["zzz", "beta"], token="beta")
+
+    def test_a_pattern_beside_a_value_gives_the_pattern(self):
+        token = fake("gh" + "p_", 36, "aZ9")
+        self.assertFound(token + " XYZ-123", story.SECRET_PATTERNS[0][0], values=["XYZ-123"], token=token)
+
+    def test_patterns_are_reported_in_list_order(self):
+        token = fake("gh" + "p_", 36, "aZ9")
+        other = fake("sk-ant-", 20, "aZ-_9")
+        self.assertFound(other + " " + token, story.SECRET_PATTERNS[0][0], token=token)
+
+    def test_values_are_matched_case_sensitively(self):
+        self.assertIsNone(story.find_secret("the value is xyz-123 here", ["XYZ-123"]))
+
+    def test_each_token_is_found_with_alphanumerics_around_it(self):
+        cases = (
+            ("gh" + "p_", 36, "aZ9", 0),
+            ("github_pat_", 22, "aZ_9", 1),
+            ("github_pat_", 23, "aZ_9", 1),
+            ("sk-ant-", 20, "aZ-_9", 2),
+            ("sk-ant-", 21, "aZ-_9", 2),
+            ("AKIA", 16, "AZ09", 3),
+            ("ASIA", 16, "AZ09", 3),
+        )
+        for prefix, count, alphabet, index in cases:
+            with self.subTest(prefix=prefix, count=count):
+                token = fake(prefix, count, alphabet)
+                self.assertFound("a" + token + "9", story.SECRET_PATTERNS[index][0], token=token)
+
+    def test_a_private_key_header_is_found_with_alphanumerics_after_it(self):
+        self.assertFound("a" + header("RSA") + "9", story.SECRET_PATTERNS[4][0], token=header("RSA"))
+
+    def assertRefused(self, text, values):
+        with self.assertRaises(TypeError) as raised:
+            story.find_secret(text, values)
+        self.assertEqual(str(raised.exception), self.REFUSED)
+        return str(raised.exception)
+
+    def test_a_bare_empty_string_is_refused(self):
+        self.assertRefused("clean text", "")
+
+    def test_a_bare_non_empty_string_is_refused_and_its_value_is_not_in_the_message(self):
+        message = self.assertRefused("the value is XYZ-123 here", "XYZ-123")
+        self.assertNotIn("XYZ-123", message)
+
+    def test_a_bare_string_is_refused_even_when_the_text_holds_a_token(self):
+        token = fake("gh" + "p_", 36, "aZ9")
+        message = self.assertRefused(token, "XYZ-123")
+        self.assertNotIn(token, message)
+
+    def test_a_generator_is_refused(self):
+        self.assertRefused("the value is XYZ-123 here", (value for value in ["XYZ-123"]))
+
+    def test_bytes_and_bytearray_are_refused(self):
+        self.assertRefused("clean text", b"")
+        self.assertRefused("clean text", bytearray())
+        self.assertRefused("the value is XYZ-123 here", b"XYZ-123")
+
+    def test_a_dict_and_its_values_view_are_refused(self):
+        self.assertRefused("the value is XYZ-123 here", {"XYZ-123": 1})
+        self.assertRefused("the value is XYZ-123 here", {"name": "XYZ-123"}.values())
+
+    def test_lists_tuples_sets_and_frozensets_are_accepted(self):
+        for values in (["XYZ-123"], ("XYZ-123",), {"XYZ-123"}, frozenset({"XYZ-123"})):
+            with self.subTest(type=type(values).__name__):
+                self.assertEqual(story.find_secret("the value is XYZ-123 here", values), story.SECRET_VALUE)
+
+    def test_an_empty_value_is_refused(self):
+        self.assertEqual(story.find_secret("anything", [""]), story.SECRET_VALUE)
+        self.assertEqual(story.find_secret("", [""]), story.SECRET_VALUE)
+
+    def test_patterns_are_listed_in_order(self):
+        self.assertEqual(
+            [name for name, _ in story.SECRET_PATTERNS],
+            [
+                "a GitHub token (gh[pousr]_)",
+                "a GitHub fine-grained token (github_pat_)",
+                "an Anthropic key (sk-ant-)",
+                "an AWS access key ID (AKIA or ASIA)",
+                "a private-key header",
+            ],
+        )
+
+
 class StoryJsGuardTest(unittest.TestCase):
     def test_fixture_was_generated_from_this_story_js(self):
         with open(STORY_JS, "rb") as handle:
