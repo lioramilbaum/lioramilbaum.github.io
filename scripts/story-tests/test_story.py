@@ -740,9 +740,55 @@ def read_pid(path):
         return None
 
 
-class GhTest(TempCase):
+def read_calls(stub_dir):
+    """The calls a stub recorded under stub_dir, in order: each call's argv, env, cwd and stdin, as bytes."""
+    base = os.path.join(stub_dir, "calls")
+    if not os.path.isdir(base):
+        return []
+    recorded = []
+    for index in range(len(os.listdir(base))):
+        folder = os.path.join(base, str(index))
+        record = {}
+        for name in ("argv", "env", "cwd", "stdin"):
+            with open(os.path.join(folder, name), "rb") as handle:
+                record[name] = handle.read()
+        recorded.append(record)
+    return recorded
+
+
+class GrandchildMixin:
+    """The helpers for a stub's grandchild: the pid the stub wrote to grandchild.pid in self.stub_dir."""
+
+    def assertGone(self, pid):
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            if time.monotonic() >= deadline:
+                self.fail(f"process {pid} is still alive 5 seconds after its call ended")
+            time.sleep(0.05)
+
+    def grandchild_pid(self):
+        """The stub's grandchild pid, with its kill registered, or None when the stub never started one."""
+        try:
+            with open(os.path.join(self.stub_dir, "grandchild.pid"), encoding="ascii") as handle:
+                pid = int(handle.read())
+        except FileNotFoundError:
+            return None
+        self.addCleanup(self.kill_if_alive, pid)
+        return pid
+
+    def kill_if_alive(self, pid):
+        with suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+
+class GhTest(GrandchildMixin, TempCase):
     def setUp(self):
         super().setUp()
+        self.stub_dir = self.dir
         # Only the variables the tests need: with the real environment cleared, a failure cannot run the real gh or log its token.
         patch = mock.patch.dict(
             os.environ,
@@ -763,18 +809,7 @@ class GhTest(TempCase):
             handle.write(data)
 
     def calls(self):
-        base = os.path.join(self.dir, "calls")
-        if not os.path.isdir(base):
-            return []
-        recorded = []
-        for index in range(len(os.listdir(base))):
-            folder = os.path.join(base, str(index))
-            record = {}
-            for name in ("argv", "env", "cwd", "stdin"):
-                with open(os.path.join(folder, name), "rb") as handle:
-                    record[name] = handle.read()
-            recorded.append(record)
-        return recorded
+        return read_calls(self.dir)
 
     def argv(self, call):
         return [arg.decode("utf-8") for arg in call["argv"].split(b"\0")[:-1]]
@@ -789,34 +824,9 @@ class GhTest(TempCase):
             call()
         self.assertEqual(str(raised.exception), NO_REPO)
 
-    def assertGone(self, pid):
-        deadline = time.monotonic() + 5
-        while True:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                return
-            if time.monotonic() >= deadline:
-                self.fail(f"process {pid} is still alive 5 seconds after its call ended")
-            time.sleep(0.05)
-
     def hang_and_grandchild(self):
         self.stub("hang", b"")
         return story.gh(["api", f"repos/{story.REPO}/x"], timeout=HANG_TIMEOUT)
-
-    def grandchild_pid(self):
-        """The stub's grandchild pid, with its kill registered, or None when the stub never started one."""
-        try:
-            with open(os.path.join(self.dir, "grandchild.pid"), encoding="ascii") as handle:
-                pid = int(handle.read())
-        except FileNotFoundError:
-            return None
-        self.addCleanup(self.kill_if_alive, pid)
-        return pid
-
-    def kill_if_alive(self, pid):
-        with suppress(ProcessLookupError):
-            os.kill(pid, signal.SIGKILL)
 
     def assertHangKilled(self, call, message):
         """A call that hangs must raise GhError with message, return within HANG_LIMIT seconds, and leave no grandchild.
@@ -1119,3 +1129,330 @@ class GhTest(TempCase):
         self.stub("stdout", b"{}")
         story.gh(["api", f"repos/{story.REPO}/x"], stdin=b"body")
         self.assertEqual(self.calls()[0]["stdin"], b"body")
+
+
+SENTINEL_GH = "sentinel-gh-token-value"
+PROMPT = "a prompt with a non-ASCII letter: é"
+SYSTEM = "a system prompt"
+SCHEMA = {"type": "object", "properties": {"summary": {"type": "string"}}, "required": ["summary"]}
+SCHEMA_JSON = '{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"]}'
+SETTINGS_JSON = '{"permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true},"claudeMdExcludes":["**/AGENTS.md","**/CLAUDE.md","**/CLAUDE.local.md","**/.claude/rules/**"]}'
+VERSION_LINE = b"2.1.314 (Claude Code)\n"
+ENVELOPE = {"is_error": False, "structured_output": {"summary": "ok"}, "modelUsage": {"claude-sonnet-5": {}, "claude-haiku-5-5": {}}}
+SUCCESS = json.dumps(ENVELOPE).encode("utf-8")
+# The variables the shell sets for itself in the stub's environment, which the child's environment does not hold.
+SHELL_VARS = ("PWD", "SHLVL", "_")
+
+
+def stub_env(record):
+    """The environment the stub recorded, without the variables the shell sets for itself."""
+    pairs = (line.split("=", 1) for line in record["env"].decode("utf-8").splitlines())
+    return {name: value for name, value in pairs if name not in SHELL_VARS}
+
+
+class ClaudeTest(GrandchildMixin, TempCase):
+    def setUp(self):
+        super().setUp()
+        real_path = os.environ.get("PATH", "")
+        self.bin = os.path.join(self.dir, "bin")
+        self.stub_dir = os.path.join(self.dir, "claude")
+        self.cwd = os.path.join(self.dir, "cwd")
+        self.home = os.path.join(self.dir, "home")
+        self.tmp = os.path.join(self.dir, "tmp")
+        for path in (self.bin, self.stub_dir, self.cwd, self.home, self.tmp):
+            os.mkdir(path)
+        # The stub is reached through a symlink named claude, as the runner finds it on PATH.
+        os.symlink(os.path.join(STUBS, "claude"), os.path.join(self.bin, "claude"))
+        # Decoys (the gh token, a Claude token the child must not get, and a HOME of its own) stand in the environment
+        # with the token the runner reads, so a leak into the child's exact environment fails the tests.
+        patch = mock.patch.dict(
+            os.environ,
+            {
+                "PATH": self.bin + os.pathsep + real_path,
+                "STORY_CLAUDE_OAUTH_TOKEN": SENTINEL_STORY,
+                "CLAUDE_CODE_OAUTH_TOKEN": SENTINEL_CLAUDE,
+                "GH_TOKEN": SENTINEL_GH,
+                "HOME": os.path.join(self.dir, "decoy-home"),
+            },
+            clear=True,
+        )
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.assertEqual(shutil.which("claude"), os.path.join(self.bin, "claude"))
+
+    def stub(self, name, data):
+        with open(os.path.join(self.stub_dir, name), "wb") as handle:
+            handle.write(data)
+
+    def calls(self):
+        return read_calls(self.stub_dir)
+
+    def reset_calls(self):
+        shutil.rmtree(os.path.join(self.stub_dir, "calls"), ignore_errors=True)
+
+    def argv(self, call):
+        return [arg.decode("utf-8") for arg in call["argv"].split(b"\0")[:-1]]
+
+    def call(self, kind="intent", **options):
+        arguments = {"prompt": PROMPT, "system_prompt": SYSTEM, "schema": SCHEMA, "cwd": self.cwd, "home": self.home, "tmpdir": self.tmp}
+        arguments.update(options)
+        return story.run_claude(kind, **arguments)
+
+    def assertClaudeError(self, call, message):
+        with self.assertRaises(story.ClaudeError) as raised:
+            call()
+        self.assertEqual(str(raised.exception), message)
+
+    def responses(self):
+        return [
+            subprocess.CompletedProcess([], 0, VERSION_LINE, b""),
+            subprocess.CompletedProcess([], 0, SUCCESS, b""),
+        ]
+
+    def test_each_call_type_has_the_argv_env_cwd_and_stdin_the_design_gives(self):
+        # The argv is written out here, the --settings string included, so a change to the constants fails this test.
+        cases = (
+            ("intent", "", "3", "0.50", []),
+            ("fit", "Read,Grep,Glob", "25", "2.00", ["--settings", SETTINGS_JSON]),
+            ("impact", "Read,Grep,Glob", "25", "2.00", ["--settings", SETTINGS_JSON]),
+        )
+        for kind, tools, turns, budget, extra in cases:
+            with self.subTest(kind=kind):
+                self.reset_calls()
+                self.stub("stdout", SUCCESS)
+                expected_env = {
+                    "PATH": os.environ["PATH"],
+                    "HOME": self.home,
+                    "CLAUDE_CODE_OAUTH_TOKEN": SENTINEL_STORY,
+                    "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
+                    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+                    "CLAUDE_CODE_TMPDIR": self.tmp,
+                }
+                with mock.patch.object(story.subprocess, "Popen", wraps=subprocess.Popen) as popen:
+                    self.call(kind)
+                self.assertEqual(len(popen.call_args_list), 2)
+                for boundary in popen.call_args_list:
+                    self.assertEqual(boundary.kwargs["env"], expected_env)
+                version, model = self.calls()
+                self.assertEqual(self.argv(version), ["--version"])
+                self.assertEqual(
+                    self.argv(model),
+                    [
+                        "-p",
+                        "--model",
+                        "sonnet",
+                        "--output-format",
+                        "json",
+                        "--json-schema",
+                        SCHEMA_JSON,
+                        "--restricted",
+                        "--strict-mcp-config",
+                        "--disallowedTools",
+                        "mcp__*",
+                        "--disable-slash-commands",
+                        "--permission-prompts",
+                        "none",
+                        "--no-session-persistence",
+                        "--system-prompt",
+                        SYSTEM,
+                        "--max-turns",
+                        turns,
+                        "--max-budget-usd",
+                        budget,
+                        "--tools",
+                        tools,
+                        *extra,
+                    ],
+                )
+                for record in (version, model):
+                    self.assertEqual(stub_env(record), expected_env)
+                    self.assertEqual(record["cwd"].decode("utf-8").strip(), os.path.realpath(self.cwd))
+                self.assertEqual(version["stdin"], b"")
+                self.assertEqual(model["stdin"], PROMPT.encode("utf-8"))
+
+    def test_the_result_carries_the_output_version_model_and_served_models(self):
+        self.stub("stdout", SUCCESS)
+        self.assertEqual(
+            self.call("fit"),
+            story.ClaudeResult(
+                output={"summary": "ok"},
+                version="2.1.314",
+                model="sonnet",
+                served_models=("claude-haiku-5-5", "claude-sonnet-5"),
+            ),
+        )
+
+    def test_served_models_are_unknown_when_the_envelope_names_none(self):
+        base = {"is_error": False, "structured_output": {"summary": "ok"}}
+        cases = (
+            ({}, ("unknown",)),
+            ({"modelUsage": ["claude-sonnet-5"]}, ("unknown",)),
+            ({"modelUsage": "claude-sonnet-5"}, ("unknown",)),
+            ({"modelUsage": {}}, ("unknown",)),
+        )
+        for extra, served in cases:
+            with self.subTest(extra=extra):
+                self.stub("stdout", json.dumps({**base, **extra}).encode("utf-8"))
+                self.assertEqual(self.call().served_models, served)
+
+    def test_a_missing_claude_is_named_with_its_cause(self):
+        empty = os.path.join(self.dir, "empty")
+        os.mkdir(empty)
+        with mock.patch.dict(os.environ, {"PATH": empty}):
+            self.assertClaudeError(lambda: self.call(), "cannot run claude (extract intent): No such file or directory")
+        self.assertEqual(self.calls(), [])
+
+    def test_a_timeout_kills_the_process_group(self):
+        # The hang file is the model call's, so the version check passes and the call is the one that hangs.
+        self.stub("hang", b"")
+        started = time.monotonic()
+        try:
+            with self.assertRaises(story.ClaudeError) as raised:
+                self.call("intent", timeout=HANG_TIMEOUT)
+        finally:
+            elapsed = time.monotonic() - started
+            pid = self.grandchild_pid()
+        self.assertEqual(str(raised.exception), "claude (extract intent) timed out after 2 seconds")
+        self.assertLess(elapsed, HANG_LIMIT, "the call waited for the stub instead of killing its process group")
+        self.assertIsNotNone(pid, "the stub never started its grandchild")
+        self.assertGone(pid)
+
+    def test_a_non_zero_exit_is_named_without_its_stderr(self):
+        self.stub("stdout", SUCCESS)
+        self.stub("exit", b"1")
+        self.stub("stderr", b"bad token ghp_" + b"A" * 36 + b"\n")
+        self.assertClaudeError(lambda: self.call(), "claude (extract intent) exited with status 1")
+
+    def test_output_that_is_not_a_json_object_is_refused(self):
+        for data in (b"not json", b"", b"\xff", b"[]", b'"text"'):
+            with self.subTest(data=data):
+                self.stub("stdout", data)
+                self.assertClaudeError(lambda: self.call(), "claude (extract intent) printed output that is not a JSON object")
+
+    def test_an_error_result_is_refused(self):
+        for fields in ({"is_error": True}, {}, {"is_error": "false"}, {"is_error": 0}):
+            with self.subTest(fields=fields):
+                self.stub("stdout", json.dumps({"structured_output": {"summary": "ok"}, **fields}).encode("utf-8"))
+                self.assertClaudeError(lambda: self.call(), "claude (extract intent) returned an error result")
+
+    def test_a_missing_structured_output_is_refused(self):
+        for fields in ({}, {"structured_output": None}, {"structured_output": ["ok"]}):
+            with self.subTest(fields=fields):
+                self.stub("stdout", json.dumps({"is_error": False, **fields}).encode("utf-8"))
+                self.assertClaudeError(lambda: self.call(), "claude (extract intent) returned no structured output")
+
+    def test_the_limits_are_the_design_s_and_a_smaller_timeout_is_kept(self):
+        cases = (
+            ("intent", None, 180),
+            ("fit", None, 900),
+            ("impact", None, 900),
+            ("intent", 120, 120),
+            ("fit", 5000, 900),
+            ("intent", 5000, 180),
+        )
+        for kind, timeout, expected in cases:
+            with self.subTest(kind=kind, timeout=timeout):
+                # The clock is fake: the version check takes 60 seconds, so the model call gets the limit less 60.
+                clock = [1000.0]
+                replies = self.responses()
+
+                def run_with_clock(argv, **kwargs):
+                    if argv[1:] == ["--version"]:
+                        clock[0] += 60
+                    return replies.pop(0)
+
+                with mock.patch.object(story, "run_command", side_effect=run_with_clock) as run:
+                    with mock.patch.object(story.time, "monotonic", side_effect=lambda: clock[0]):
+                        self.call(kind, timeout=timeout)
+                self.assertEqual(run.call_args_list[0].kwargs["timeout"], expected)
+                self.assertEqual(run.call_args_list[1].kwargs["timeout"], expected - 60)
+
+    def test_a_missing_or_empty_token_is_refused_before_any_call(self):
+        for value in (None, ""):
+            with self.subTest(value=value):
+                with mock.patch.dict(os.environ):
+                    if value is None:
+                        del os.environ["STORY_CLAUDE_OAUTH_TOKEN"]
+                    else:
+                        os.environ["STORY_CLAUDE_OAUTH_TOKEN"] = value
+                    self.assertClaudeError(lambda: self.call(), "STORY_CLAUDE_OAUTH_TOKEN is not set")
+                self.assertEqual(self.calls(), [])
+
+    def test_an_unset_or_empty_path_is_refused_before_any_call(self):
+        for value in (None, ""):
+            with self.subTest(value=value):
+                with mock.patch.dict(os.environ):
+                    if value is None:
+                        del os.environ["PATH"]
+                    else:
+                        os.environ["PATH"] = value
+                    self.assertClaudeError(lambda: self.call(), "PATH is not set")
+                self.assertEqual(self.calls(), [])
+
+    def test_a_version_below_the_minimum_is_refused_before_the_model_call(self):
+        for line, version in ((b"2.1.313 (Claude Code)\n", "2.1.313"), (b"2.0.999\n", "2.0.999"), (b"1.9.999\n", "1.9.999")):
+            with self.subTest(line=line):
+                self.reset_calls()
+                self.stub("version-stdout", line)
+                self.assertClaudeError(lambda: self.call("fit"), f"claude is version {version}; story.py needs 2.1.314 or later")
+                self.assertEqual(len(self.calls()), 1)
+
+    def test_a_version_at_the_minimum_or_later_passes(self):
+        for line, version in (
+            (b"2.1.314 (Claude Code)\n", "2.1.314"),
+            (b"2.1.1000\n", "2.1.1000"),
+            (b"2.2.0\n", "2.2.0"),
+            (b"3.0.0\n", "3.0.0"),
+        ):
+            with self.subTest(line=line):
+                self.reset_calls()
+                self.stub("version-stdout", line)
+                self.stub("stdout", SUCCESS)
+                self.assertEqual(self.call().version, version)
+
+    def test_a_version_output_that_is_not_a_version_is_refused(self):
+        for data in (b"claude 2.1\n", b"\xff", b"2.1.314 (Other Tool)\n", b"update 2.1.400 available\n"):
+            with self.subTest(data=data):
+                self.stub("version-stdout", data)
+                self.assertClaudeError(lambda: self.call(), "claude --version printed output that is not a version")
+
+    def test_a_failing_version_check_is_named_with_its_status(self):
+        self.stub("version-exit", b"3")
+        self.assertClaudeError(lambda: self.call(), "claude --version exited with status 3")
+
+    def test_a_version_check_that_hangs_is_killed_with_its_group(self):
+        self.stub("version-hang", b"")
+        started = time.monotonic()
+        try:
+            with self.assertRaises(story.ClaudeError) as raised:
+                self.call("intent", timeout=HANG_TIMEOUT)
+        finally:
+            elapsed = time.monotonic() - started
+            pid = self.grandchild_pid()
+        self.assertEqual(str(raised.exception), "claude (extract intent) timed out after 2 seconds")
+        self.assertLess(elapsed, HANG_LIMIT)
+        self.assertIsNotNone(pid, "the stub never started its grandchild")
+        self.assertGone(pid)
+
+    def test_a_model_call_is_not_launched_once_the_version_check_uses_up_the_limit(self):
+        # The clock is fake: the version check takes exactly the limit, then more than it, so no time is left for the call.
+        real_run_command = story.run_command
+        for consumed in (60, 75):
+            with self.subTest(consumed=consumed):
+                self.reset_calls()
+                self.stub("stdout", SUCCESS)
+                clock = [1000.0]
+
+                def run_with_clock(argv, **kwargs):
+                    if argv[1:] == ["--version"]:
+                        clock[0] += consumed
+                    return real_run_command(argv, **kwargs)
+
+                with mock.patch.object(story, "run_command", side_effect=run_with_clock) as run:
+                    with mock.patch.object(story.time, "monotonic", side_effect=lambda: clock[0]):
+                        self.assertClaudeError(
+                            lambda: self.call("intent", timeout=60),
+                            "claude (extract intent) timed out after 60 seconds",
+                        )
+                self.assertEqual(run.call_count, 1, "the model call was launched after the deadline")
+                self.assertEqual([self.argv(call) for call in self.calls()], [["--version"]])
