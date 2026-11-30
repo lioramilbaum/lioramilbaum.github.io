@@ -344,10 +344,39 @@ elif grep -Fq 'No investigation is published here yet.' "$tools"; then
   fail "Tools I Investigate has $tool_entries entry pages, but the index says none is published" "$tools_md"
 fi
 
+# The custom 404 page (issue #229): GitHub Pages serves the site's root 404.html, with
+# HTTP 404, for every missing path, nested ones included. It uses the docs layout and
+# links home. Served at /no/such/page, a relative href or src would resolve under
+# /no/such/, so every one must be root-relative, a fragment or absolute; styles stay inline.
+notfound="$site/404.html"
+notfound_md=404.md
+test -f "$notfound" || fail "404 page was not built at 404.html" "$notfound_md"
+grep -Eq '<h1[^>]*>Page not found</h1>' "$notfound" \
+  || fail "404 page lacks its heading (Page not found)" "$notfound_md"
+grep -Fq '<a class="back-link" href="/">' "$notfound" \
+  || fail "404 page is not in the docs layout (no back-link to /)" "$notfound_md"
+notfound_content=$(sed -n '/<section class="content">/,/<\/section>/p' "$notfound")
+grep -Eq '<a href="/">[^<]*homepage' <<<"$notfound_content" \
+  || fail "404 page content lacks its link to the homepage (href=\"/\")" "$notfound_md"
+# Double-quoted, single-quoted and unquoted values alike; each is rewritten double-quoted
+# (a value the rewrite cannot normalise keeps its quote and fails the test below).
+notfound_refs=$(grep -oiE "(href|src)=(\"[^\"]*\"|'[^']*'|[^[:space:]>\"']+)" "$notfound" \
+  | sed -E "s/^([^=]*)=[\"']?([^\"']*)[\"']?\$/\1=\"\2\"/" \
+  || true)
+[[ -n "$notfound_refs" ]] || fail "404 page has no href or src to check" "$notfound_md"
+# "//host" is protocol-relative, not root-relative, so it does not count.
+bad_refs=$(grep -viE '^(href|src)="(/"|/[^/]|#|https?://)' <<<"$notfound_refs" || true)
+[[ -z "$bad_refs" ]] \
+  || fail "404 page has a link that breaks on a nested path: ${bad_refs//$'\n'/ }" "$notfound_md"
+grep -Fq '<style>' "$notfound" || fail "404 page has no inline styles" _layouts/docs.html
+if grep -Eqi '<base[[:space:]>]|<link[^>]*stylesheet' "$notfound"; then
+  fail "404 page has a <base> tag or an external stylesheet" "$notfound_md"
+fi
+
 test -f "$site/favicon.ico" || fail "favicon.ico was not built"
 test -f "$site/assets/images/favicon.svg" || fail "favicon.svg was not built"
 test -f "$site/assets/images/apple-touch-icon.png" || fail "apple-touch-icon.png was not built"
-for p in "$page" "$site/docs/edge-appliance/glossary.html" "$hackathon" "$tools"; do
+for p in "$page" "$site/docs/edge-appliance/glossary.html" "$hackathon" "$tools" "$notfound"; do
   grep -q 'rel="icon"' "$p" || fail "favicon link missing from $p"
 done
 
@@ -365,7 +394,7 @@ years=" $built_year "
 year=$(sed -nE 's/.*<footer>&copy; ([0-9]{4}) Liora Milbaum<\/footer>.*/\1/p' "$page")
 [[ -n "$year" && "$years" == *" $year "* ]] \
   || fail "footer year '${year}' is not the build year ($built_year) in index.html" _layouts/home.html
-for p in "$page" "$site/docs/edge-appliance/glossary.html" "$hackathon" "$tools"; do
+for p in "$page" "$site/docs/edge-appliance/glossary.html" "$hackathon" "$tools" "$notfound"; do
   layout=_layouts/docs.html; [[ "$p" == "$page" ]] && layout=_layouts/home.html
   grep -Fq "<footer>&copy; $year Liora Milbaum</footer>" "$p" \
     || fail "footer year is not the build year ($year) in ${p#"$site"/}" "$layout"
@@ -397,7 +426,7 @@ done
 
 # Skip link and shared block (AGENTS.md rule 4): every built HTML page carries the skip link
 # as its first element in <body>, one <main id="main">, and the same shared CSS block as the
-# other layout, from its marker comment to the end marker. The four pages named here must be
+# other layout, from its marker comment to the end marker. The five pages named here must be
 # built; every other *.html under the site is checked as well.
 shared_block() { sed -n '/Shared by both layouts (AGENTS.md rule 4)/,/End of the shared block\./p' "$1"; }
 # A find that cannot read part of the site fails here, not as a shorter list that passes.
@@ -405,7 +434,7 @@ listing=$(cd "$site" && find . -name '*.html' -type f) || fail "cannot list the 
 built=()
 while IFS= read -r rel; do if [[ -n "$rel" ]]; then built+=("${rel#./}"); fi; done <<<"$(LC_ALL=C sort <<<"$listing")"
 (( ${#built[@]} > 0 )) || fail "no built HTML pages under $site"
-for need in index.html docs/edge-appliance/glossary.html docs/qodo-software-factory-hackathon/index.html docs/tools/index.html; do
+for need in index.html docs/edge-appliance/glossary.html docs/qodo-software-factory-hackathon/index.html docs/tools/index.html 404.html; do
   [[ " ${built[*]} " == *" $need "* ]] || fail "required page not built: $need"
 done
 skip_pages=()
