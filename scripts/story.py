@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Command-line entry point for the story workflow. It reads a request and prints its marker; the intent checks, the body builder, the token scan, the reason filter, the subprocess runner and the gh wrapper are not yet called from main, and the model call and filing come later."""
+"""Command-line entry point for the story workflow. It reads a request and prints its marker; the intent checks, the body builder, the token scan, the reason filter, the subprocess runner, the gh wrapper and the Claude runner are not yet called from main, and the model calls and filing come later."""
 from __future__ import annotations
 
 import contextlib
@@ -10,6 +10,8 @@ import re
 import signal
 import subprocess
 import sys
+import time
+from dataclasses import dataclass
 from typing import NoReturn
 
 REPO = "lioramilbaum/lioramilbaum.github.io"
@@ -50,6 +52,13 @@ GH_TIMEOUT = 30
 CLAUDE_TOKEN_VARS = ("STORY_CLAUDE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
 # The repo named as a whole word: a repo with a longer name, such as REPO.evil, does not count.
 REPO_NAMED = re.compile(r"(?<![\w.-])" + re.escape(REPO) + r"(?![\w.-])")
+# The Claude runner (#174): the oldest claude that story.py accepts (its --settings permissions need it), and the
+# version line that claude --version prints.
+MIN_CLAUDE = (2, 1, 314)
+CLAUDE_VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)(?: \(Claude Code\))?")
+# The analyses' --settings (#166), byte for byte: reads and writes stay in the working directory, and the memory files
+# and rules that Claude Code would load from it are excluded.
+ANALYST_SETTINGS = '{"permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true},"claudeMdExcludes":["**/AGENTS.md","**/CLAUDE.md","**/CLAUDE.local.md","**/.claude/rules/**"]}'
 
 
 class StoryError(Exception):
@@ -285,6 +294,175 @@ def gh_auth_token(timeout: float = GH_TIMEOUT) -> str:
     if not value:
         raise GhError("gh auth token printed no token")
     return value
+
+
+# One kind of model call (#166): the model is a constant, and the limits are the design's. The turn and budget values
+# are strings, as the argv takes them. Only the analyses (fit and impact) take the --settings block.
+@dataclass(frozen=True)
+class CallType:
+    label: str
+    tools: str
+    max_turns: str
+    max_budget_usd: str
+    timeout: int
+    settings: str | None
+    model: str = "sonnet"
+
+
+CALL_TYPES = {
+    "intent": CallType(label="extract intent", tools="", max_turns="3", max_budget_usd="0.50", timeout=180, settings=None),
+    "fit": CallType(label="feature fit", tools="Read,Grep,Glob", max_turns="25", max_budget_usd="2.00", timeout=900, settings=ANALYST_SETTINGS),
+    "impact": CallType(label="implementation impact", tools="Read,Grep,Glob", max_turns="25", max_budget_usd="2.00", timeout=900, settings=ANALYST_SETTINGS),
+}
+
+
+class ClaudeError(StoryError):
+    """A Claude call or check that failed: its message is the cause, as one line. The caller appends the filing state, such as "no issue was filed"."""
+
+
+@dataclass(frozen=True)
+class ClaudeResult:
+    """A model call's structured output, with the version and models it traces to (Traceability, #166)."""
+
+    output: dict
+    version: str
+    model: str
+    served_models: tuple[str, ...]
+
+
+# The argv of one model call (#166). The prompt goes on stdin, so no positional argument is added.
+def claude_argv(kind: str, schema: dict, system_prompt: str) -> list[str]:
+    call = CALL_TYPES[kind]
+    argv = [
+        "claude",
+        "-p",
+        "--model",
+        call.model,
+        "--output-format",
+        "json",
+        "--json-schema",
+        json.dumps(schema, separators=(",", ":")),
+        "--restricted",
+        "--strict-mcp-config",
+        "--disallowedTools",
+        "mcp__*",
+        "--disable-slash-commands",
+        "--permission-prompts",
+        "none",
+        "--no-session-persistence",
+        "--system-prompt",
+        system_prompt,
+        "--max-turns",
+        call.max_turns,
+        "--max-budget-usd",
+        call.max_budget_usd,
+        "--tools",
+        call.tools,
+    ]
+    if call.settings is not None:
+        argv += ["--settings", call.settings]
+    return argv
+
+
+# The child's whole environment (#166). The token comes from STORY_CLAUDE_OAUTH_TOKEN only: a CLAUDE_CODE_OAUTH_TOKEN
+# inherited from the shell is never passed on.
+def claude_env(home: str, tmpdir: str) -> dict[str, str]:
+    token = os.environ.get("STORY_CLAUDE_OAUTH_TOKEN")
+    if not token:
+        raise ClaudeError("STORY_CLAUDE_OAUTH_TOKEN is not set")
+    # An empty PATH makes the child search the working directory, so it is refused like an unset one.
+    path = os.environ.get("PATH")
+    if not path:
+        raise ClaudeError("PATH is not set")
+    return {
+        "PATH": path,
+        "HOME": home,
+        "CLAUDE_CODE_OAUTH_TOKEN": token,
+        "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        "CLAUDE_CODE_TMPDIR": tmpdir,
+    }
+
+
+def _dotted(numbers: tuple[int, ...]) -> str:
+    return ".".join(str(number) for number in numbers)
+
+
+# One child of the version check or a model call, run with the time left before the deadline. A timeout names the call's
+# effective limit (the smaller of the call type's limit and the caller's timeout), not the time left.
+def _claude_run(argv: list[str], *, label: str, limit: float, deadline: float, env: dict[str, str], cwd: str, stdin: bytes | None) -> subprocess.CompletedProcess[bytes]:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        # The version check used up the time, so nothing is launched (a Popen would run the child before any timeout applies).
+        raise ClaudeError(f"claude ({label}) timed out after {limit:g} seconds")
+    try:
+        return run_command(argv, timeout=left, env=env, cwd=cwd, stdin=stdin)
+    except OSError as exc:
+        raise ClaudeError(f"cannot run claude ({label}): {exc.strerror}") from exc
+    except subprocess.TimeoutExpired:
+        raise ClaudeError(f"claude ({label}) timed out after {limit:g} seconds") from None
+
+
+# claude --version, run with the same environment and directory as the call. The version must be 2.1.314 or later (#166).
+def _claude_version(label: str, limit: float, deadline: float, env: dict[str, str], cwd: str) -> tuple[int, ...]:
+    result = _claude_run(["claude", "--version"], label=label, limit=limit, deadline=deadline, env=env, cwd=cwd, stdin=None)
+    if result.returncode != 0:
+        raise ClaudeError(f"claude --version exited with status {result.returncode}")
+    try:
+        match = CLAUDE_VERSION.fullmatch(result.stdout.decode("utf-8").strip())
+    except UnicodeDecodeError:
+        match = None
+    if match is None:
+        raise ClaudeError("claude --version printed output that is not a version")
+    version = tuple(int(number) for number in match.groups())
+    if version < MIN_CLAUDE:
+        raise ClaudeError(f"claude is version {_dotted(version)}; story.py needs {_dotted(MIN_CLAUDE)} or later")
+    return version
+
+
+# The models that the envelope's modelUsage names, sorted; "unknown" when it names none.
+def _served_models(usage: object) -> tuple[str, ...]:
+    if not isinstance(usage, dict) or not usage:
+        return ("unknown",)
+    return tuple(sorted(usage))
+
+
+# One model call (#174): the version check, then the call, sharing one deadline. The caller's timeout can only shorten
+# the call type's limit. Each failure is named by its step, and no message carries subprocess output.
+def run_claude(kind: str, *, prompt: str, system_prompt: str, schema: dict, cwd: str, home: str, tmpdir: str, timeout: float | None = None) -> ClaudeResult:
+    call = CALL_TYPES[kind]
+    limit = call.timeout if timeout is None else min(call.timeout, timeout)
+    env = claude_env(home, tmpdir)
+    deadline = time.monotonic() + limit
+    version = _claude_version(call.label, limit, deadline, env, cwd)
+    result = _claude_run(
+        claude_argv(kind, schema, system_prompt),
+        label=call.label,
+        limit=limit,
+        deadline=deadline,
+        env=env,
+        cwd=cwd,
+        stdin=prompt.encode("utf-8"),
+    )
+    if result.returncode != 0:
+        raise ClaudeError(f"claude ({call.label}) exited with status {result.returncode}")
+    try:
+        envelope = json.loads(result.stdout.decode("utf-8"))
+    except ValueError:
+        envelope = None
+    if not isinstance(envelope, dict):
+        raise ClaudeError(f"claude ({call.label}) printed output that is not a JSON object")
+    if envelope.get("is_error") is not False:
+        raise ClaudeError(f"claude ({call.label}) returned an error result")
+    output = envelope.get("structured_output")
+    if not isinstance(output, dict):
+        raise ClaudeError(f"claude ({call.label}) returned no structured output")
+    return ClaudeResult(
+        output=output,
+        version=_dotted(version),
+        model=call.model,
+        served_models=_served_models(envelope.get("modelUsage")),
+    )
 
 
 # The request is read as bytes and decoded strictly, so a byte-order mark is trimmed as JavaScript trims it.

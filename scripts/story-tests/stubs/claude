@@ -1,0 +1,43 @@
+#!/bin/sh
+# A stand-in for claude, reached through a symlink named claude in a bin directory that is first on PATH in
+# scripts/story-tests/test_story.py. The child's environment is exact, so the stub cannot read a variable: it finds its
+# scenario directory as "$(dirname "$0")/../claude", where $0 is the symlink's path. Each call is recorded in calls/N
+# under that directory (argv, env, cwd and stdin), then it replays the stdout, stderr and exit files there when they
+# exist. A call with --version reads the version-* files instead, and prints "2.1.314 (Claude Code)" when there is no
+# version-stdout file. A hang file (hang for a model call, version-hang for --version) starts a grandchild, writes its
+# pid to grandchild.pid, and sleeps in the foreground, as the gh stub does, so a timeout is tested against the whole
+# group. The pid is written under a temporary name and renamed, so a reader never sees it half-written.
+set -eu
+dir="$(dirname "$0")/../claude"
+name=
+if [ "${1-}" = --version ]; then
+  name=version-
+fi
+n=0
+while [ -d "$dir/calls/$n" ]; do
+  n=$((n + 1))
+done
+mkdir -p "$dir/calls/$n"
+printf '%s\0' "$@" > "$dir/calls/$n/argv"
+env > "$dir/calls/$n/env"
+pwd -P > "$dir/calls/$n/cwd"
+cat > "$dir/calls/$n/stdin"
+if [ -f "$dir/${name}hang" ]; then
+  sleep 600 &
+  echo $! > "$dir/grandchild.tmp"
+  mv "$dir/grandchild.tmp" "$dir/grandchild.pid"
+  sleep 60
+fi
+if [ "$name" = version- ] && [ ! -f "$dir/version-stdout" ]; then
+  echo "2.1.314 (Claude Code)"
+fi
+if [ -f "$dir/${name}stdout" ]; then
+  cat "$dir/${name}stdout"
+fi
+if [ -f "$dir/${name}stderr" ]; then
+  cat "$dir/${name}stderr" >&2
+fi
+if [ -f "$dir/${name}exit" ]; then
+  exit "$(cat "$dir/${name}exit")"
+fi
+exit 0
