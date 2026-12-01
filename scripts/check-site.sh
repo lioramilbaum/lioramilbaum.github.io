@@ -257,10 +257,10 @@ done
 doesnt=$(sed -n '/<h3 id="what-doesnt-work-yet"/,$p' <<<"$how")
 items=$(grep -c '<li>' <<<"$doesnt" || true)
 (( items >= 3 )) || fail "hackathon page: What doesn't work yet lists $items items; it needs at least 3" "$hackathon_md"
-for u in \
-  https://github.com/lioramilbaum/lioramilbaum.github.io/pull/138; do
-  grep -Fq "href=\"$u\"" <<<"$how" || fail "hackathon page: How a change ships link missing: $u" "$hackathon_md"
-done
+grep -Fq 'href="https://github.com/lioramilbaum/lioramilbaum.github.io/pull/138"' <<<"$how" \
+  || fail "hackathon page: How a change ships link missing: https://github.com/lioramilbaum/lioramilbaum.github.io/pull/138" "$hackathon_md"
+grep -Fq 'href="https://github.com/lioramilbaum/lioramilbaum.github.io/issues/67"' <<<"$doesnt" \
+  || fail "hackathon page: link to issues/67 is missing from What doesn't work yet" "$hackathon_md"
 
 share='https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Flioramilbaum.com%2Fdocs%2Fqodo-software-factory-hackathon%2F'
 # Assumes the anchor sits on one line, which _layouts/docs.html keeps on purpose.
