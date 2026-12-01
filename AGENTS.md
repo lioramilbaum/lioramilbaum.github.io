@@ -9,6 +9,18 @@ Personal portfolio site for Liora Milbaum, hosted at [lioramilbaum.com](https://
 
 ## Setup
 
+Clone the fork, add upstream, bring main up to upstream's (a docs PR merge does not sync the fork's main), and run every command in this guide from the repo root:
+
+```bash
+git clone https://github.com/lmilbaum/lioramilbaum.github.io.git
+cd lioramilbaum.github.io
+git remote add upstream https://github.com/lioramilbaum/lioramilbaum.github.io.git
+git fetch upstream
+git merge --ff-only upstream/main
+```
+
+Every script that uses Docker needs the Docker daemon running. Each image is pulled on its first use (the Jekyll build image is about 0.7 GB, the Playwright image about 2.6 GB), which needs network once; the "no network" notes below hold after that. `scripts/test-agent.sh` needs `jq`. `scripts/snapshot-site.sh` first deletes every `*.png` in its output directory, `scripts/check-links.sh` can hit GitHub's unauthenticated request limit (`GITHUB_TOKEN` raises it), and the Verify preview server holds its terminal until Ctrl-C.
+
 The site build (`scripts/build-site.sh`) requires Docker only. No GitHub token or network access is needed for it: the build runs with `--network none`, and `_config.yml` pins `url` and `baseurl` so jekyll-github-metadata never calls the GitHub API. The build image is amd64-only (it runs under emulation on Apple Silicon). Screenshots (`scripts/snapshot-site.sh`) are the exception: they need Docker and network access. `scripts/check-workflows.sh` needs Docker only (`--network none`). `scripts/check-browser.sh` needs Docker and network (`npm ci` installs Playwright in the container from `scripts/check-browser/package-lock.json`, which pins the npm tarballs by integrity; its version must match the image's). It serves the site inside the container, so unlike the screenshot step it also works on native Linux Docker. `scripts/check-links.sh` needs network. `scripts/test-story.sh` needs `uv`; its one network step is `uv sync`, which installs the Python in `scripts/story-tests/.python-version` and coverage.py from `uv.lock` (hash-checked). CI installs uv with `astral-sh/setup-uv` at the `version:` set in `check-site.yml`. Renovate moves the action pin and that `version:` (both in the GitHub Actions group: minor, patch and digest updates automerge, and a major update waits for the owner), the Python in `.python-version`, and coverage.py in `scripts/story-tests/pyproject.toml` and `uv.lock`; `renovate.json` has no automerge rule for those last two, so the owner merges them. `scripts/generate-delivery.sh` (the Delivery doc workflow runs it; by hand, run it only with `--check`) needs an authenticated `gh`, `python3` (it serves the head build on `SERVE_HOST`, 127.0.0.1 by default, for the screenshots), `curl`, Docker, and an `upstream` remote for lioramilbaum/lioramilbaum.github.io (it fetches a CI run's commit the clone lacks; `--fetch REMOTE` overrides); `scripts/test-delivery.sh` also needs `jq`. `scripts/qodo-status.sh` needs an authenticated `gh` too. `scripts/qodo-gate.sh` posts a commit status (a token with statuses write). It runs in CI from main; to re-run it, dispatch the workflow. The screenshot step is verified on Docker Desktop (macOS). On native Linux Docker, the standalone preview (`scripts/snapshot-site.sh` against a server bound to 127.0.0.1) is not reachable through host-gateway, and that path is not supported. The Delivery doc workflow binds the generator's preview to 0.0.0.0 (`SERVE_HOST`), which CI's Snapshot script test shows host-gateway reaches on ubuntu-26.04. CI does not run the workflow's screenshot step, so the first real run that changes the homepage is the check.
 
 The agent run (`.github/workflows/agent-run.yml` and `scripts/agent-run.sh`) takes an issue the owner labels `ready-for-agent`, makes the change on a `fix/issue-N` or `feat/issue-N` branch in the owner's fork, opens the PR, assigned to the owner, with the issue's acceptance criteria, and works through Qodo's findings for up to three rounds. The runner needs `jq`, `gh`, `git` and a running Docker daemon, and stops before any step if one is missing. The model is Claude Code, pinned in `scripts/agent/package-lock.json`; the workflow's `npm ci` installs its Linux build, under Node 24 (`node-version` in `agent-run.yml`, which the claude-code engines need at 22 or later). Renovate moves `node-version` as it moves a `uses:` pin (it extracts the value from `actions/setup-node`, so it is in the GitHub Actions group: minor, patch and digest updates automerge, and a major update waits for the owner). `scripts/check-workflows.sh` requires it to be an explicit integer major version of 22 or later, so `lts/*`, a range and a full version fail the check. The check also pins the job's `if:` as one exact string (the owner's five `&&` terms, in order) and its steps as an exact ordered list (checkout, setup-node, the jq install, `npm ci --prefix scripts/agent` and the agent run), each with its exact keys, so a step that is added or moved, or that has a key the list lacks, fails the check. The job's timeout is 180 minutes, for three Qodo rounds of up to 20 minutes each plus the checks, the model's calls and the wait for CI on the PR head (up to 20 minutes). Three Actions secrets are needed: `CLAUDE_CODE_OAUTH_TOKEN` (the model), `AGENT_FORK_TOKEN` (a fine-grained token on `lmilbaum/lioramilbaum.github.io` with contents read and write and workflows read and write, which pushes the branch; the Workflows permission is for the Delivery doc workflow's sync, below) and `AGENT_PR_TOKEN` (on `lioramilbaum/lioramilbaum.github.io` with pull requests and issues read and write, contents read, and checks and commit statuses read, which opens the PR, sets the labels and reads the PR head's CI). The agent run never syncs the fork's `main` (the Delivery doc workflow does, below). Because `AGENT_FORK_TOKEN` has the Workflows permission, a push by the agent run could write workflow files on the fork; the barriers against that are the model's `.github` Edit deny and the runner's guard on `.github/` changes, not the token (residual risk 10).
@@ -60,16 +72,16 @@ bash scripts/check-site.sh _site
 # Test the homepage's LinkedIn followers line against _data/linkedin.yml variants (Docker, no network)
 bash scripts/test-site.sh
 
-# Preview (absolute URLs such as og:image point at production — expected)
-python3 -m http.server --directory _site 4000
+# Preview at http://localhost:4000 (absolute URLs such as og:image point at production — expected). It holds this terminal until Ctrl-C; run the next commands in another
+python3 -m http.server --bind 127.0.0.1 --directory _site 4000
 
-# Screenshot the live site (Docker and network needed; writes _snapshots/)
-scripts/snapshot-site.sh [URL] [DIR]
+# Screenshot the live site into _snapshots/desktop.png (Docker and network needed). It first deletes every *.png in its output directory. Optional arguments: a base URL (default: the live site) and an output directory (default: _snapshots)
+scripts/snapshot-site.sh
 
-# Screenshot the local preview from the Preview step above (Docker and network needed)
-scripts/snapshot-site.sh http://host.docker.internal:4000 _snapshots
+# Screenshot the local preview from the Preview step above into _snapshots/preview/ (Docker and network needed; Docker Desktop only, Setup)
+scripts/snapshot-site.sh http://host.docker.internal:4000 _snapshots/preview
 
-# Check that the hackathon page's external links resolve (network needed; run scripts/build-site.sh first). CI runs this too, as a non-blocking step: a dead link warns.
+# Check that the hackathon page's external links resolve (network needed; run scripts/build-site.sh first). CI runs this too, as a non-blocking step: a dead link warns. Each run makes about 20 GitHub API requests, of the 60 an hour GitHub allows without a token, so repeat runs get 403s; to raise the limit, run it as `GITHUB_TOKEN=$(gh auth token) bash scripts/check-links.sh` (the token is sent to api.github.com only)
 bash scripts/check-links.sh
 
 # Parse the workflow files, check the yearly deploy schedule, and check qodo-findings.yml's triggers, permissions and concurrency, agent-run.yml's pins, delivery-doc.yml's pins, agent-labels.yml's pins and deploy-pages.yml's guard, permissions and checkout (Docker, no network)
@@ -84,23 +96,23 @@ bash scripts/test-delivery.sh
 # Offline tests for scripts/story.py under a 100% coverage gate (needs uv; its one network step is uv sync, Setup)
 bash scripts/test-story.sh
 
-# Offline tests for the agent runner, the agent labels script and build-site.sh's directory argument (no Docker, no network: stubs stand in for docker, gh, claude, the checks and qodo-status.sh)
+# Offline tests for the agent runner, the agent labels script and build-site.sh's directory argument (needs jq; no Docker, no network: stubs stand in for docker, gh, claude, the checks and qodo-status.sh)
 bash scripts/test-agent.sh
 
-# Docker test: the snapshot script rejects a page that only the browser sees as 404
+# Docker test: the snapshot script rejects a page that only the browser sees as 404 (Docker, network, python3 and curl)
 bash scripts/test-delivery.sh --snapshot
 
-# Check a merged PR's delivery doc is current (run on the docs branch, after the PR merges; rule 6)
-scripts/generate-delivery.sh --pr 21 --check
+# Check a merged PR's delivery doc is current: on main once its docs PR has merged (PR 227's has), or on its docs branch before then (rule 6). Needs the upstream remote (Setup)
+scripts/generate-delivery.sh --pr 227 --check
 
-# Is Qodo done reviewing the PR head, and how many findings does it list (`open:`)? (exit 0 settled, 2 waiting, 3 stale, 4 no review)
+# Is Qodo done reviewing the PR head, and how many findings does it list (`open:`)? (exit 0 settled, 2 waiting, 3 stale, 4 no review). 46 is an example PR number; replace it
 scripts/qodo-status.sh --pr 46
 
-# Post the qodo-findings status on PR 46 now (maintainers; posts a commit status)
+# Post the qodo-findings status on PR 46 now (maintainers; posts a commit status). Replace 46 with an open PR's number: a closed or merged PR gets no status
 gh workflow run "Qodo findings" --repo lioramilbaum/lioramilbaum.github.io -f pr=46
 
-# Run the Delivery doc workflow for merged PR 46 by hand: it adds the doc to the docs PR (maintainers; needs the repo's secrets)
-gh workflow run "Delivery doc" --repo lioramilbaum/lioramilbaum.github.io -f pr=46
+# Run the Delivery doc workflow for merged PR 227 by hand: it adds the doc to the docs PR (maintainers; needs the repo's secrets). Replace 227 with the merged PR's number; as written it skips, since PR 227's doc is on main
+gh workflow run "Delivery doc" --repo lioramilbaum/lioramilbaum.github.io -f pr=227
 
 # Read Qodo's review of a PR, including findings it has since cleared.
 # Set n to the PR number (21 is an example).
