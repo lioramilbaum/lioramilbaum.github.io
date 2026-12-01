@@ -8,17 +8,15 @@
 # lookups. Each batch waits for its slowest job before the next starts. A job takes at
 # most one link's retry budget (about 66 s), or about 200 s for a comment lookup (up to
 # 3 API pages, each with the same budget). So the worst case is the sum over batches.
-# This page has 28 links and 20 lookups (48 jobs): a batch of 25 links (66 s), then a
-# batch of 3 links and 20 lookups (198 s), 264 s in all, inside CI's 5-minute step
+# This page has 28 links and 21 lookups (49 jobs): a batch of 25 links (66 s), then a
+# batch of 3 links and 21 lookups (198 s), 264 s in all, inside CI's 5-minute step
 # timeout with 36 s to spare. That holds while the cap is between ceil(jobs/2) and the
 # number of links, so the first batch has links only (or at least the number of jobs:
-# one batch, 198 s). Each new day adds a link and a lookup, so a cap of 25 holds through
-# 29 links and 21 lookups (50 jobs, Day 21). A cap above the number of links and below
-# the number of jobs puts a lookup in the first batch and gives two lookup batches (396 s).
-# Day 22 adds a link and a lookup: 30 links and 22 lookups (52 jobs). The second batch
-# then takes 5 links and 20 lookups, and the last 2 lookups start a third batch: 66 +
-# 198 + 198 = 462 s, past the 5-minute step timeout. The cap or the timeout must change
-# before the Day 22 link is added.
+# one batch, 198 s). A cap above the number of links and below the number of jobs puts
+# a lookup in the first batch and gives two lookup batches (396 s). The final submission
+# (discussion 23) is the last submission link. A cap of 25 holds through 50 jobs; a 51st
+# starts a third batch (66 + 198 + 198 = 462 s, past the 5-minute step timeout), so the
+# cap or the timeout must change before one is added.
 #
 # Discussion comment links (https://github.com/<o>/<r>/discussions/<n>#discussioncomment-<id>)
 # are also looked up through the REST API: 200 if the discussion has the comment,
