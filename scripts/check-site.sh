@@ -200,6 +200,7 @@ for u in \
   https://github.com/qodo-hackathon/software-factory-hackathon/discussions/20#discussioncomment-19890666 \
   https://github.com/qodo-hackathon/software-factory-hackathon/discussions/21#discussioncomment-19925544 \
   https://github.com/qodo-hackathon/software-factory-hackathon/discussions/22#discussioncomment-19955747 \
+  https://github.com/qodo-hackathon/software-factory-hackathon/discussions/23#discussioncomment-20044052 \
   https://github.com/lioramilbaum/lioramilbaum.github.io/blob/main/AGENTS.md \
   https://github.com/lioramilbaum/lioramilbaum.github.io/tree/main/deliveries; do
   grep -Fq "href=\"$u\"" "$hackathon" || fail "hackathon page link missing: $u" "$hackathon_md"
@@ -257,8 +258,7 @@ doesnt=$(sed -n '/<h3 id="what-doesnt-work-yet"/,$p' <<<"$how")
 items=$(grep -c '<li>' <<<"$doesnt" || true)
 (( items >= 3 )) || fail "hackathon page: What doesn't work yet lists $items items; it needs at least 3" "$hackathon_md"
 for u in \
-  https://github.com/lioramilbaum/lioramilbaum.github.io/pull/138 \
-  https://github.com/lioramilbaum/lioramilbaum.github.io/issues/67; do
+  https://github.com/lioramilbaum/lioramilbaum.github.io/pull/138; do
   grep -Fq "href=\"$u\"" <<<"$how" || fail "hackathon page: How a change ships link missing: $u" "$hackathon_md"
 done
 

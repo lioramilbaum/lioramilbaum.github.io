@@ -13,7 +13,7 @@ I'm participating in [Qodo](https://www.qodo.ai)'s [Build a Software Factory in 
 
 ## How a change ships
 
-This site has four pages and eleven written rules. Here is what happens between "I'd like to change something" and the change being live. I decide at three points. Agents, CI and Qodo do the rest.
+This site has five pages and eleven written rules. Here is what happens between "I'd like to change something" and the change being live. I decide at three points. Agents, CI and Qodo do the rest.
 
 ![Diagram of the six steps listed below. The three where I decide, steps 1, 2 and 6, are outlined in amber.](/assets/images/how-a-change-ships.png){: width="1280" height="1600"}
 
@@ -35,7 +35,7 @@ When I read back Qodo's reviews of six pull requests, five had the same bug in d
 ### What doesn't work yet
 
 - The agent that starts from a labelled ticket is not allowed to touch workflow files, so those tickets boomerang back to me.
-- My own gate happily passes when the reviewer skips a review. There is [a ticket for that](https://github.com/lioramilbaum/lioramilbaum.github.io/issues/67). Of course there is.
+- The reviewer can skip a change it judges trivial, even when I ask again. My gate keeps it pending, so I merge it knowing nobody reviewed it. Pull requests that only change delivery docs, not the doc template, are the exception: those pass.
 - That status check is only advisory. GitHub would still let me merge on red, and making it a required check is on my list.
 - I merge every change myself. That one is on purpose.
 
@@ -66,8 +66,7 @@ When I read back Qodo's reviews of six pull requests, five had the same bug in d
 - [Day 18](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/20#discussioncomment-19890666)
 - [Day 19](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/21#discussioncomment-19925544)
 - [Day 20](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/22#discussioncomment-19955747)
-
-Later days are in the [discussions](https://github.com/qodo-hackathon/software-factory-hackathon/discussions).
+- [Final submission](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/23#discussioncomment-20044052)
 
 ## The factory's artifacts
 
