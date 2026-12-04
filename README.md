@@ -11,6 +11,12 @@ I'm Liora Milbaum, a platform engineering architect working across DevOps, AI an
 
 ## News
 
+- Dec 4, 2026 · Advantech
+
+  [My Edge AI article featured in Advantech's LinkedIn newsletter](https://www.linkedin.com/posts/advantech-industrialai-aiagents-ugcPost-7534460840620511233-MH78/)
+
+  Advantech shares insights from my article on validated composition across heterogeneous edge hardware.
+
 - Nov 15, 2026
 
   [Happy Sunday #2](https://luma.com/x53cwkbd)
@@ -34,7 +40,7 @@ I'm Liora Milbaum, a platform engineering architect working across DevOps, AI an
 
   **My contribution:** I wrote the article, which argues for controlled composition over compatibility.
 
-  **Outcome:** published by Advantech.
+  **Outcome:** published by Advantech and featured in its LinkedIn newsletter.
 
 - Project · Ongoing
 
