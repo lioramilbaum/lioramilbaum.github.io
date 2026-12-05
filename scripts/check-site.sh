@@ -138,11 +138,11 @@ while [[ "$rest" == *"<li"* ]]; do
   rest=${rest#*<li}
   items+=("${rest%%</li>*}")
 done
-(( ${#items[@]} == 3 )) || fail "Featured work has ${#items[@]} items; it needs 3"
+(( ${#items[@]} == 4 )) || fail "Featured work has ${#items[@]} items; it needs 4"
 # Completed work says so; ongoing work is labelled ongoing.
-labels=('Article · Published Nov 10, 2026' 'Project · Ongoing' 'Experiment · Ongoing')
-hrefs=("$advantech" https://github.com/lioramilbaum/projectmesh /docs/qodo-software-factory-hackathon/)
-for i in 0 1 2; do
+labels=('Article · Published Nov 10, 2026' 'Project · Ongoing' 'Experiment · Ongoing' 'Project · Ongoing')
+hrefs=("$advantech" https://github.com/lioramilbaum/projectmesh /docs/qodo-software-factory-hackathon/ /docs/port-contribution-hub/)
+for i in "${!labels[@]}"; do
   item=${items[i]} label=${labels[i]}
   grep -Fq "<p>$label" <<<"$item" \
     || fail "Featured work item $((i + 1)) lacks its label line: $label"
