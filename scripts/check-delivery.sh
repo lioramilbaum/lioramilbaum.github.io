@@ -104,7 +104,7 @@ check_doc() {
   # line, so an earlier line cannot supply a value the last line lacks.
   meta=$(git show "HEAD:$doc" | tr -d '\r' | grep '^<!-- delivery: ' | tail -n1 || true)
   recorded=$(printf '%s\n' "$meta" | sed -nE 's/^<!-- delivery: content=([0-9a-f]{40}) .*-->$/\1/p')
-  [[ -n "$recorded" ]] || fail "$doc" "no delivery metadata comment; run scripts/generate-delivery.sh (AGENTS.md rule 6)"
+  [[ -n "$recorded" ]] || fail "$doc" "no delivery metadata comment (AGENTS.md rule 6)"
   head=$(printf '%s\n' "$meta" | sed -nE 's/^<!-- delivery: content=[0-9a-f]{40} head=([0-9a-f]{40}) .*-->$/\1/p')
   [[ -n "$head" ]] || fail "$doc" "the doc records no merged head (head=); regenerate it from the merged PR (AGENTS.md rule 6)"
 

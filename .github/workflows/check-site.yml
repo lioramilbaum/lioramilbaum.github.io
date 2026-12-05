@@ -72,7 +72,7 @@ jobs:
         run: bash scripts/test-agent.sh
 
       - name: Test delivery scripts
-        # Tests the generator and the check themselves, so it runs on Renovate PRs too.
+        # Tests check-delivery.sh, qodo-status.sh and qodo-gate.sh themselves, so it runs on Renovate PRs too.
         shell: bash
         run: bash scripts/test-delivery.sh
 
@@ -101,7 +101,7 @@ jobs:
 
       - name: Check external links
         # Third-party sites: a dead link warns and does not block. A failing job
-        # would stall Renovate automerge and the delivery-doc generator.
+        # would stall Renovate automerge.
         continue-on-error: true
         timeout-minutes: 5
         shell: bash
