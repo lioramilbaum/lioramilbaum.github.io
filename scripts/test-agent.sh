@@ -326,7 +326,7 @@ new_case() {
   printf 'pass\n' > "$fx/checks-plan"
   printf '0 0\n' > "$fx/qodo-plan"
   printf '[]\n' > "$fx/pr-list.json"
-  printf '[{"name":"check-site","bucket":"pass"},{"name":"qodo-findings","bucket":"pass"},{"name":"snapshot-site","bucket":"skipping"}]\n' > "$fx/pr-checks.json"
+  printf '[{"name":"check-site","bucket":"pass"},{"name":"snapshot-site","bucket":"skipping"}]\n' > "$fx/pr-checks.json"
   echo "https://github.com/lioramilbaum/lioramilbaum.github.io/pull/99" > "$fx/pr-url"
   jq -n '{data: {repository: {pullRequest: {comments: {nodes: [
     {createdAt: "2026-11-08T10:00:00Z", author: {login: "qodo-code-review[bot]"},
@@ -1228,11 +1228,10 @@ case_tamper_nested() {
   need_not grep -q 'pr create' "$fx/gh-calls.log"
 }
 
-# case_ci_failed: a check that failed on the PR head stops the run at the ci stage, naming it. The
-# qodo-findings status is not a check the run waits on, so its failure is not named.
+# case_ci_failed: a check that failed on the PR head stops the run at the ci stage, naming it.
 case_ci_failed() {
   new_case
-  printf '[{"name":"check-site","bucket":"fail"},{"name":"snapshot-site","bucket":"cancel"},{"name":"qodo-findings","bucket":"fail"}]\n' > "$fx/pr-checks.json"
+  printf '[{"name":"check-site","bucket":"fail"},{"name":"snapshot-site","bucket":"cancel"}]\n' > "$fx/pr-checks.json"
   run_runner 41
   need test "$rc_runner" -ne 0
   need grep -q 'stopped at the ci stage' "$fx"/body-*.md
@@ -1265,17 +1264,6 @@ case_ci_none_reported() {
   need test "$(grep -c '^pr checks ' "$fx/gh-calls.log")" -eq 40
   need grep -q 'waiting for CI' "$fx"/body-*.md
   need_not grep -q -- '--add-label agent-done' "$fx/gh-calls.log"
-}
-
-# case_ci_qodo_gate_ignored: the qodo-findings status is still pending, and the other checks have
-# passed: the run does not wait on Qodo's gate, and is done.
-case_ci_qodo_gate_ignored() {
-  new_case
-  printf '[{"name":"check-site","bucket":"pass"},{"name":"qodo-findings","bucket":"pending"}]\n' > "$fx/pr-checks.json"
-  run_runner 41
-  need test "$rc_runner" -eq 0
-  need test "$(grep -c '^pr checks ' "$fx/gh-calls.log")" -eq 1
-  need grep -qF -- '--add-label agent-done' "$fx/gh-calls.log"
 }
 
 # case_ci_unreadable: gh's checks output that is not JSON stops the run, rather than waiting on it.
@@ -1567,7 +1555,6 @@ run_case "z: a model that rewrites a file below main's scripts/ top level is cau
 run_case "z: CI with a failed check stops at the ci stage, naming it" case_ci_failed
 run_case "z: CI still running after the polls stops, waiting for CI" case_ci_pending_forever
 run_case "z: CI with no check reported stops, waiting for CI" case_ci_none_reported
-run_case "z: a pending qodo-findings status is not waited on" case_ci_qodo_gate_ignored
 run_case "z: gh's checks output that is not JSON stops" case_ci_unreadable
 run_case "z: gh cannot list the checks, the run waits and stops" case_step_fails gh-fail-pr-checks "waiting for CI"
 run_case "z: build-site.sh with no argument builds its own checkout" case_build_site_default

@@ -1,5 +1,5 @@
 # AGENTS.md rule 9: parses one Qodo review body, a "Code Review by Qodo" comment, into the records
-# that scripts/qodo-status.sh and scripts/qodo-gate.sh (the latest review) read. This file is the only
+# that scripts/qodo-status.sh (the latest review) reads. This file is the only
 # parser of Qodo's layout, so a new layout is fixed here and nowhere else.
 #
 # Usage: awk -v vnum=N -f scripts/qodo-review.awk BODY

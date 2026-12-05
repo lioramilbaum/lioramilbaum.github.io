@@ -119,7 +119,7 @@ check_doc() {
   [[ "$recorded" == "$want" ]] \
     || fail "$doc" "stale: the doc was generated for content $recorded but its merged head $head has content $want; regenerate it from the merged PR"
 
-  # Qodo's final review is recorded, not gated: the qodo-findings status gated the merge (rule 9).
+  # Qodo's final review is recorded, not gated (rule 9).
   qodo=$(printf '%s\n' "$meta" \
     | sed -nE 's/^<!-- delivery: content=[0-9a-f]{40} .* qodo-open=(none|other|unknown|skipped|[0-9]+) -->$/\1/p')
   case "$qodo" in
