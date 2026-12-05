@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # AGENTS.md rule 9: reports whether Qodo's latest review of a PR names the PR head, whether it
 # has settled, and how many findings it lists. scripts/agent-run.sh polls it instead of
-# reading Qodo's comment by hand, and scripts/qodo-gate.sh turns its output into a commit
-# status. gh only reads; --fetch adds git objects to this clone and nothing else.
+# reading Qodo's comment by hand. gh only reads; --fetch adds git objects to this clone and
+# nothing else.
 #
 # Usage: scripts/qodo-status.sh --pr N [--quiet-minutes M] [--fetch REMOTE]
 #   --quiet-minutes M  the review comment must be unedited for M minutes (default 5, the
@@ -104,7 +104,7 @@ comments_query='query($owner: String!, $name: String!, $n: Int!, $after: String)
     }
   }
 }'
-# The author allowlist must match agent-run.sh's select and the qodo-findings.yml job's if: a lookalike login such
+# The author allowlist must match agent-run.sh's select: a lookalike login such
 # as qodo-code-review-fake is not Qodo's review (test qs20).
 # shellcheck disable=SC2016 # jq program, not the shell
 comments_jq='.data.repository.pullRequest.comments as $c

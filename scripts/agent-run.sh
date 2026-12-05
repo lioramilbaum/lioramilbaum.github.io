@@ -530,9 +530,8 @@ qodo_loop() {
 }
 
 # wait_for_ci: polls the PR head's checks until each one has finished, since agent-done also means CI
-# has passed. A check that failed or was cancelled stops the run at once, naming it. qodo-findings is
-# left out: it is Qodo's own gate (AGENTS.md rule 9), not a check of the code. No check reported yet
-# counts as still running, since a check may not be queued yet. Still running after ci_polls polls
+# has passed. A check that failed or was cancelled stops the run at once, naming it. No check reported
+# yet counts as still running, since a check may not be queued yet. Still running after ci_polls polls
 # stops the run. gh's output is read as JSON; gh exits 8 while checks are pending, so its exit status
 # is not read.
 wait_for_ci() {
@@ -543,10 +542,10 @@ wait_for_ci() {
     checks=$(pr_gh pr checks "$pr" --repo "$repo" --json name,bucket 2>/dev/null) || true
     [[ -n "$checks" ]] || checks='[]'
     jq -e 'type == "array"' <<< "$checks" >/dev/null 2>&1 || stop "could not read the checks of PR $pr"
-    failed=$(jq -r '[.[] | select(.name != "qodo-findings" and (.bucket == "fail" or .bucket == "cancel")) | .name] | join(", ")' <<< "$checks")
+    failed=$(jq -r '[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | join(", ")' <<< "$checks")
     [[ -z "$failed" ]] || stop "CI failed on the PR head: $failed. The PR stays open for the owner."
-    total=$(jq '[.[] | select(.name != "qodo-findings")] | length' <<< "$checks")
-    running=$(jq '[.[] | select(.name != "qodo-findings" and .bucket != "pass" and .bucket != "skipping")] | length' <<< "$checks")
+    total=$(jq 'length' <<< "$checks")
+    running=$(jq '[.[] | select(.bucket != "pass" and .bucket != "skipping")] | length' <<< "$checks")
     if [[ $total -gt 0 && $running -eq 0 ]]; then return 0; fi
     polls=$((polls + 1))
     if [[ $polls -ge $ci_polls ]]; then

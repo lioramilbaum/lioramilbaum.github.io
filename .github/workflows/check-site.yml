@@ -72,7 +72,7 @@ jobs:
         run: bash scripts/test-agent.sh
 
       - name: Test delivery scripts
-        # Tests check-delivery.sh, qodo-status.sh and qodo-gate.sh themselves, so it runs on Renovate PRs too.
+        # Tests check-delivery.sh and qodo-status.sh themselves, so it runs on Renovate PRs too.
         shell: bash
         run: bash scripts/test-delivery.sh
 
