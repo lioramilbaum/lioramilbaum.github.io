@@ -154,7 +154,7 @@ Every `uses:` must be a 40-character SHA with a `# vX.Y.Z` comment. `scripts/bui
 
 **Where:** `deliveries/`, `scripts/check-delivery.sh`, the `delivery-doc` job in `check-site.yml`
 
-During the Qodo Software Factory hackathon (until 2026-12-02 23:00 UTC), each merged PR got a generated doc, `deliveries/<YYYY-MM-DD>-<slug>.md`, in a docs PR. The generator and the workflow that ran it after each merge were removed. No new doc is made, and existing docs are never changed. CI's `delivery-doc` job still runs `scripts/check-delivery.sh`, which passes without reading a doc because the delivery window has ended. `scripts/qodo-status.sh` uses its `--digest`. Renovate PRs are exempt.
+During the Qodo Software Factory hackathon (until 2026-12-02 23:00 UTC), each merged PR got a generated doc, `deliveries/<YYYY-MM-DD>-<slug>.md`, in a docs PR. The generator and the workflow that ran it after each merge were removed. No new doc is made, and existing docs are never changed. CI's `delivery-doc` job still runs `scripts/check-delivery.sh`, which passes without reading a doc because the delivery window has ended. `scripts/qodo-status.sh` uses its `--digest`. Renovate PRs are exempt. A PR description follows `.github/pull_request_template.md`, and nothing copies it anywhere.
 
 *Why:* the hackathon is over; the docs stay as the evidence the hackathon page links.
 
@@ -168,24 +168,24 @@ There are no post-merge snapshots. The hackathon's `deliveries/<stem>/desktop.pn
 
 ### 8. Every line a PR adds or changes is tested in CI
 
-**Where:** the code a PR adds or changes (`scripts/` except `check-*.sh`, `test-*.sh` and `story-tests/`, `.github/workflows/`, `_layouts/`, `_config.yml`) and the Limitations section of the PR description
+**Where:** the code a PR adds or changes (`scripts/` except `check-*.sh`, `test-*.sh` and `story-tests/`, `.github/workflows/`, `_layouts/`, `_config.yml`) and the `## Not in this PR` section of the PR description
 
 CI must exercise every line of code the PR adds or changes. Code already on `main` is covered when a PR changes it, not before. Test code is exempt: checks and tests (`scripts/check-*.sh`, `scripts/test-*.sh` and the `check-site.yml` steps that run them, and the Python tests, fixtures, stub executables and uv project files in `scripts/story-tests/`; other workflow changes are other code) must run in CI, but don't need tests of their own; a new check must still be run by CI against a failing input at least once (push a deliberately broken revision, let CI go red, and link that run in the PR description). Every other file under `scripts/` (`build-site.sh`, `snapshot-site.sh`, `agent-run.sh` and `agent-labels.sh`, which `scripts/test-agent.sh` tests, and `story.py`, which `scripts/test-story.sh` tests) is other code and needs tests. For `_layouts/` and `_config.yml`, a `check-site.sh` assertion on the built `_site` output that fails without the change counts as exercising it.
 
 - Every new branch or failure path in other code has a CI test that fails without it: a case in a `scripts/test-*.sh` run by `.github/workflows/check-site.yml`, or an assertion in `scripts/check-site.sh`. Wire each new test into CI in the same PR.
 - Nothing is verified only by hand. One-off mutation runs on a local machine, scripts documented as "run by hand", and manual browser checks don't count as tests. The red CI run a new check needs (above) is a CI run, not a by-hand check.
-- Anything that truly can't run in CI is named in the PR's Limitations section, with the reason (for example, LinkedIn's share dialog needs a signed-in account).
+- Anything that truly can't run in CI is named in the PR's `## Not in this PR` section, with the reason (for example, LinkedIn's share dialog needs a signed-in account).
 
 *Why:* PR #34 (issue #27) first relied on one-off mutation runs, a by-hand link check and a manual browser check, so the owner required CI coverage for every line. The rule covers only new and changed lines, so code already on `main` whose real-world behaviour CI can't reproduce, such as the real GitHub responses behind `scripts/qodo-status.sh`'s `gh` calls, doesn't break it. Test code is exempt so that tests don't need tests of their own; running in CI is what keeps it honest.
 
 ### 9. Every Qodo finding is fixed or dismissed before the PR merges
 
-**Where:** Qodo's "Code Review by Qodo" comment on each PR, the `## Qodo notes` section of the PR description, `scripts/check-delivery.sh`, `scripts/qodo-status.sh` and `scripts/qodo-review.awk`
+**Where:** Qodo's "Code Review by Qodo" comment on each PR, the PR description, `scripts/check-delivery.sh`, `scripts/qodo-status.sh` and `scripts/qodo-review.awk`
 
 A PR is ready to merge only when Qodo's latest review of its head lists no open findings. `scripts/qodo-status.sh --pr N` reports whether Qodo's latest review names the head (or the same content) and has been quiet for 5 minutes; the agent uses it to wait before it lists findings. Qodo is configured in its own dashboard (app.qodo.ai), including the review rules imported from this file and those added by hand. The repo has no Qodo config file. If one is ever added, it goes in `_config.yml`'s `exclude:` block (rule 4). A finding is open while Qodo's managed tools (`get-pr-review-findings`) report it as pending, partial_implementation, not_implemented or focus_areas_edited; closed findings disappear from Qodo's comment. The owner merges; the agent never does, and never reports a PR as ready while a finding is open. The agent clears findings with the `qodo-review-resolver` skill, in the two ways and under the approvals below. Close each finding in one of two ways:
 
 - **Fix it.** Push the fix and wait for Qodo's re-review. If Qodo still lists the finding once the fix is on the PR head, mark it implemented (`pr-review-mark-implemented`). Never mark a finding implemented before its fix is pushed.
-- **Dismiss it** (`pr-review-dismiss`) with a reason (false_positive, intentional, deferred or rejected) and an explanation that cites evidence: the code at the head, a command and its output, or the revision the finding was raised against. The agent may dismiss a false_positive on its own. Intentional, deferred and rejected need the owner's approval, as does dismissing any High finding. Record each dismissal and its reason in the PR description's `## Qodo notes` section.
+- **Dismiss it** (`pr-review-dismiss`) with a reason (false_positive, intentional, deferred or rejected) and an explanation that cites evidence: the code at the head, a command and its output, or the revision the finding was raised against. The agent may dismiss a false_positive on its own. Intentional, deferred and rejected need the owner's approval, as does dismissing any High finding. Record each dismissal and its reason in the PR description, under a `## Qodo notes` heading (the template has none; add one).
 
 Nothing enforces this in GitHub: no workflow posts a Qodo status, and no ruleset or branch protection on main requires one. The owner is the merge gate: a PR merges when CI has passed on its head (Check site's `build` and `delivery-doc` jobs) and Qodo's latest review of the head lists no open findings (`scripts/qodo-status.sh --pr N` reports `open: 0`). A PR Qodo has not reviewed, as while Qodo's reviews are paused, has no findings to close; the owner decides whether to merge it on green CI. If three re-reviews in a row each add a new finding, the agent stops and hands the open list to the owner. Renovate PRs are exempt: Qodo does not review them, and they automerge after CI passes (rule 5).
 
@@ -193,11 +193,11 @@ Nothing enforces this in GitHub: no workflow posts a Qodo status, and no ruleset
 
 ### 10. Every issue has acceptance criteria before work starts; its PR carries them
 
-**Where:** issues on `lioramilbaum/lioramilbaum.github.io`, `.github/ISSUE_TEMPLATE/change.md`, the `## Acceptance criteria` section of the PR description (`.github/pull_request_template.md`)
+**Where:** issues on `lioramilbaum/lioramilbaum.github.io`, `.github/ISSUE_TEMPLATE/change.md`, the `## Acceptance criteria` section of the PR description
 
 - No work starts on an issue (no plan, branch or code) until the issue has an `## Acceptance criteria` section: a checklist in which every item is checkable, an observable result or a test that passes or fails.
 - An agent picking up an issue reads it first (`gh issue view N -R lioramilbaum/lioramilbaum.github.io`). If it has no such section, or a criterion can't be checked, the agent may propose draft criteria, but it waits until the owner approves them and they are in the issue. It never treats its own draft as approved. A list under another heading (such as `## Done when`) counts once the owner renames it.
-- The PR that closes the issue copies the checklist, and only the checklist, into its `## Acceptance criteria` section next to `Closes #N`, so the reviewer sees the request beside the change. A PR with no linked issue writes `No linked issue.` there.
+- The PR that closes the issue copies the checklist, and only the checklist, into an `## Acceptance criteria` section right after `Closes #N` (the template has none; add it), so the reviewer sees the request beside the change. A PR with no linked issue writes `No linked issue.` in place of the `Closes #` line, as the template says.
 - Renovate's Dependency Dashboard and Renovate PRs are exempt. CI does not check this.
 
 *Why:* The Qodo Software Factory hackathon's Day 3 challenge asks every PR description to carry the ticket link and its acceptance criteria. PRs #25 (issue #24) and #34 (issue #27) linked their issues but not the criteria; Qodo found its requirement gaps only by reading the linked issues.

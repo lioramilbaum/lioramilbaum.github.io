@@ -199,14 +199,10 @@ Push the branch. Never force-push. Step 2 verified `origin` (the fork), and this
 
 Expect `exit=0`.
 
-Write the PR body with the Write tool to `<WORK>/pr-body.md`, built from `.github/pull_request_template.md` and modelled on PRs #131 and #132: drop the template's comment block and its `Closes #` line, and fill every section:
-- `## Acceptance criteria`: `No linked issue.`
-- `## Why`: the owner's new count, and the value it replaces (read from `git show upstream/main:_data/linkedin.yml`).
-- `## How`: how the skill ran, with the step 6 report's verbatim lines in a code block. Replace any local path in them (the work directory, the scratchpad path) with `<WORK>`.
-- `## What`: `_data/linkedin.yml`, `followers: <COUNT>` and `as_of: <AS_OF>`, and the rendered line.
-- `## Assistance and third-party material`: `Claude Code ran the update-linkedin-followers skill and opened this PR. The follower count came from the owner. No third-party material.`
-- `## Limitations`: the count can't be checked in CI (reading it from LinkedIn needs a signed-in account); CI checks its format and the rendered line; this PR adds no code.
-- `## Hackathon` and `## Qodo notes`: `None.`
+Write the PR body with the Write tool to `<WORK>/pr-body.md`, built from `.github/pull_request_template.md`: drop the template's comment blocks and replace its `Closes #` line with `No linked issue.`. Then fill its sections:
+- `## Summary`: the owner's new count and the value it replaces (read from `git show upstream/main:_data/linkedin.yml`); `_data/linkedin.yml`, `followers: <COUNT>` and `as_of: <AS_OF>`, and the rendered line; and this sentence: `Claude Code ran the update-linkedin-followers skill and opened this PR. The follower count came from the owner. No third-party material.`
+- `## How to test`: the step 6 report's lines, verbatim, in a code block. Replace any local path in them (the work directory, the scratchpad path) with `<WORK>`.
+- `## Not in this PR`: the count can't be checked in CI (reading it from LinkedIn needs a signed-in account); CI checks its format and the rendered line; this PR adds no code.
 - The last line: `🤖 Generated with [Claude Code](https://claude.com/claude-code)`
 
 Open the PR as a non-draft (no `--draft`), as #131 and #132 are. It is assigned to the owner:
