@@ -61,6 +61,16 @@ I'm Liora Milbaum, a platform engineering architect working across DevOps, AI an
   **My contribution:** I'm building that factory for lioramilbaum.com in Qodo's 30-day hackathon: the rules every change follows, the CI checks, and an agent runner that turns a labelled issue into a pull request.
 
   **Outcome so far:** each merged pull request gets a delivery doc with its evidence, and my daily submissions are linked from the hackathon page.
+
+- Project · Ongoing
+
+  [Open Source Contribution Hub](docs/port-contribution-hub.md)
+
+  **Problem:** my upstream pull requests and reviews span independent GitHub organizations.
+
+  **My contribution:** I built a scheduled sync that connects public GitHub activity to repository and pull request blueprints in Port.
+
+  **Outcome so far:** one dashboard shows what I authored, reviewed and merged across projects.
 {: .news}
 
 ## Let's work together
