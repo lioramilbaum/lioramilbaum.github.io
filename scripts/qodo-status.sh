@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # AGENTS.md rule 9: reports whether Qodo's latest review of a PR names the PR head, whether it
-# has settled, and how many findings it lists. scripts/delivery-run.sh polls it instead of
+# has settled, and how many findings it lists. scripts/agent-run.sh polls it instead of
 # reading Qodo's comment by hand, and scripts/qodo-gate.sh turns its output into a commit
 # status. gh only reads; --fetch adds git objects to this clone and nothing else.
 #
@@ -88,10 +88,10 @@ head_sha=$(pr_field headRefOid)
 created=$(pr_field createdAt)
 ref=$(pr_field headRefName)
 
-# The doc the generator names: the PR open date (UTC) and the branch without its type prefix.
+# The delivery doc's name, as the hackathon's docs were named: the PR open date (UTC) and the branch without its type prefix.
 doc="deliveries/${created%%T*}-${ref#*/}.md"
 
-# Comments are read as the generator reads them: paged, one scalar line per record, with
+# Comments are read: paged, one scalar line per record, with
 # "|" as the separator (a non-whitespace IFS keeps empty fields).
 # shellcheck disable=SC2016 # GraphQL variables, not the shell
 comments_query='query($owner: String!, $name: String!, $n: Int!, $after: String) {
@@ -104,7 +104,7 @@ comments_query='query($owner: String!, $name: String!, $n: Int!, $after: String)
     }
   }
 }'
-# The author allowlist must match generate-delivery.sh's comments_jq: a lookalike login such
+# The author allowlist must match agent-run.sh's select and the qodo-findings.yml job's if: a lookalike login such
 # as qodo-code-review-fake is not Qodo's review (test qs20).
 # shellcheck disable=SC2016 # jq program, not the shell
 comments_jq='.data.repository.pullRequest.comments as $c

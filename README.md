@@ -60,7 +60,7 @@ I'm Liora Milbaum, a platform engineering architect working across DevOps, AI an
 
   **My contribution:** I'm building that factory for lioramilbaum.com in Qodo's 30-day hackathon: the rules every change follows, the CI checks, and an agent runner that turns a labelled issue into a pull request.
 
-  **Outcome so far:** each merged pull request gets a delivery doc with its evidence, and my daily submissions are linked from the hackathon page.
+  **Outcome so far:** each merged pull request got a delivery doc with its evidence during the hackathon, and my daily submissions are linked from the hackathon page.
 
 - Project · Ongoing
 
@@ -95,4 +95,4 @@ I'm Liora Milbaum, a platform engineering architect working across DevOps, AI an
 
 ## Open Source
 
-- [lioramilbaum.github.io](https://github.com/lioramilbaum/lioramilbaum.github.io): the source of this site, with its rules, checks and one delivery doc per pull request.
+- [lioramilbaum.github.io](https://github.com/lioramilbaum/lioramilbaum.github.io): the source of this site, with its rules, checks and a delivery doc for each pull request made during the hackathon.
