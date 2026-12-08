@@ -222,25 +222,17 @@ drop_from_clone() {
 
 body_plain() {
   cat <<'BODY'
-## Why
+## Summary
 
 A plain PR.
 
-## How
+## How to test
 
 Plainly.
 
-## What
+## Not in this PR
 
-Nothing much.
-
-## Assistance and third-party material
-
-None.
-
-## Limitations
-
-None known.
+Nothing.
 BODY
 }
 
@@ -394,7 +386,7 @@ fx_qodo_edited_at() {
 # pr_case NAME CHANGE BODY: a PR with one commit, CI run 101 passing on it, and no
 # Qodo review. CHANGE is home (the homepage changes), other (a file off the homepage),
 # photo (only profile.jpg's bytes change) or broken (the homepage loads a missing file).
-# BODY is full or plain.
+# BODY is plain: it calls body_$BODY (body_plain).
 pr_case() {
   new_case "$1"
   case "$2" in
