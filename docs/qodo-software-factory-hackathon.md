@@ -21,7 +21,7 @@ This site has five pages and eleven written rules. Here is what happens between 
 2. **A plan. I approve it.** A planning agent reads the ticket and the code and proposes the change. I say yes, or "try again".
 3. **Implement and review. Agents do this.** One agent builds and a second one reviews. A new check has to fail once in CI before I believe it.
 4. **One commit, one pull request. CI and Qodo check it.** CI runs the site's checks and Qodo reviews the change. Every finding is fixed or dismissed before the merge.
-5. **The approval workflow. Qodo runs it.** A clean review earns a "Qodo approved" label. Changes to my workflow files never get one, however clean they are. Those come to me.
+5. **The approval workflow. Qodo runs it.** A clean review earned a "Qodo approved" label. Changes to my workflow files never got one, however clean they were. Those came to me.
 6. **Merge. I press the button.** A workflow then filed the evidence for the change in [deliveries](https://github.com/lioramilbaum/lioramilbaum.github.io/tree/main/deliveries): the CI run, the review history, and a screenshot if the homepage changed.
 
 ### This week's catch
@@ -35,7 +35,7 @@ When I read back Qodo's reviews of six pull requests, five had the same bug in d
 ### What doesn't work yet
 
 - The agent that starts from a labelled ticket is not allowed to touch workflow files, so those tickets boomerang back to me.
-- The reviewer can skip a change it judges trivial, even when I ask again. When it said so, my gate kept the change pending (pull requests that only changed delivery docs, not the doc template, passed). After a new push, a skip could go unsaid and the gate passed it. There is [a ticket for that](https://github.com/lioramilbaum/lioramilbaum.github.io/issues/67). Of course there is.
+- The reviewer can skip a change it judges trivial, even when I ask again. When it said so, my gate kept the change pending (pull requests that only changed delivery docs, not the doc template, passed). After a new push, a skip could go unsaid and the gate passed it. I filed [a ticket for that](https://github.com/lioramilbaum/lioramilbaum.github.io/issues/67). Of course I did.
 - That status check was only advisory. GitHub would still have let me merge on red, and making it a required check was on my list.
 - I merge every change myself. That one is on purpose.
 

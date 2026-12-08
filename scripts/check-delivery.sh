@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# AGENTS.md rule 6: a PR's delivery doc is generated after the PR merges and added in a
+# AGENTS.md rule 6: during the delivery window, each merged PR's delivery doc was added in a
 # docs PR, one that changes only files under deliveries/. A PR that changes anything
 # else needs no doc, and the check passes. On a docs PR it checks each doc the PR adds
-# or changes. Does its metadata name the merged head (head=)? Was it generated for that
+# or changes. Does its metadata name the merged head (head=)? Does it record that
 # head's content digest? If not, it fails. Qodo's final review is evidence (qodo-open,
 # AGENTS.md rule 9), not a gate: a value other than 0 warns. Once the delivery window
 # has ended, the check passes without reading a doc. Renovate PRs are skipped in the
@@ -96,7 +96,7 @@ if (( code )); then
   exit 0
 fi
 
-# check_doc DOC: DOC (in HEAD) records the merged head it was generated from, and that
+# check_doc DOC: DOC (in HEAD) records the merged head it describes, and that
 # head's content digest.
 check_doc() {
   local doc=$1 meta recorded head want qodo
@@ -106,7 +106,7 @@ check_doc() {
   recorded=$(printf '%s\n' "$meta" | sed -nE 's/^<!-- delivery: content=([0-9a-f]{40}) .*-->$/\1/p')
   [[ -n "$recorded" ]] || fail "$doc" "no delivery metadata comment (AGENTS.md rule 6)"
   head=$(printf '%s\n' "$meta" | sed -nE 's/^<!-- delivery: content=[0-9a-f]{40} head=([0-9a-f]{40}) .*-->$/\1/p')
-  [[ -n "$head" ]] || fail "$doc" "the doc records no merged head (head=); regenerate it from the merged PR (AGENTS.md rule 6)"
+  [[ -n "$head" ]] || fail "$doc" "the doc records no merged head (head=) (AGENTS.md rule 6)"
 
   # CI's clone is shallow, so the merged head is usually fetched.
   if ! git cat-file -e "$head^{commit}" 2>/dev/null; then
@@ -117,17 +117,17 @@ check_doc() {
 
   want=$(digest "$head" "$doc")
   [[ "$recorded" == "$want" ]] \
-    || fail "$doc" "stale: the doc was generated for content $recorded but its merged head $head has content $want; regenerate it from the merged PR"
+    || fail "$doc" "stale: the doc records content $recorded but its merged head $head has content $want (AGENTS.md rule 6)"
 
   # Qodo's final review is recorded, not gated (rule 9).
   qodo=$(printf '%s\n' "$meta" \
     | sed -nE 's/^<!-- delivery: content=[0-9a-f]{40} .* qodo-open=(none|other|unknown|skipped|[0-9]+) -->$/\1/p')
   case "$qodo" in
     0) echo "$doc: ok (content $want, merged head $head, no open Qodo findings)"; return 0 ;;
-    "") fail "$doc" "the doc records no Qodo state; regenerate it (AGENTS.md rule 9)" ;;
-    none) say warning "$doc" "Qodo had not reviewed the PR when the doc was generated (AGENTS.md rule 9)" ;;
+    "") fail "$doc" "the doc records no Qodo state (AGENTS.md rule 9)" ;;
+    none) say warning "$doc" "Qodo had not reviewed the PR when the doc was written (AGENTS.md rule 9)" ;;
     other) say warning "$doc" "Qodo's final review was of other content than the merged head (AGENTS.md rule 9)" ;;
-    unknown) say warning "$doc" "Qodo's final review could not be read: it has no finding the generator can parse, and not every group says it is clear; a new layout belongs in scripts/qodo-review.awk (AGENTS.md rule 9)" ;;
+    unknown) say warning "$doc" "Qodo's final review could not be read: it had no finding the parser could read, and not every group said it was clear; a new layout belongs in scripts/qodo-review.awk (AGENTS.md rule 9)" ;;
     skipped) say warning "$doc" "Qodo skipped its final review of the merged head as trivial, so the head was not reviewed (AGENTS.md rule 9)" ;;
     *) say warning "$doc" "Qodo's final review listed $qodo open finding(s) (AGENTS.md rule 9)" ;;
   esac

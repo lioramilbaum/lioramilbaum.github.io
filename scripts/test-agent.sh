@@ -150,7 +150,7 @@ cat > "$fx/claude-$n.prompt"
 rm -rf "$fx/claude-$n-io"
 cp -R "$addir" "$fx/claude-$n-io"
 body() {
-  printf '## Why\n\nstub why, call %s\n\n## How\n\nstub how\n\n## What\n\nstub what\n\n## Assistance and third-party material\n\nnone\n\n## Limitations\n\nnone\n' "$n" > "$addir/pr-body.md"
+  printf '## Summary\n\nstub summary, call %s\n\n## How to test\n\nstub how to test\n\n## Not in this PR\n\nnone\n' "$n" > "$addir/pr-body.md"
 }
 verdict() { echo "verdict from call $n: fixed" > "$addir/verdicts.md"; }
 action=$(agent-test-plan "$fx/claude-plan" "$fx/claude-plan-count")
@@ -502,7 +502,7 @@ case_b_happy_path() {
   need grep -q "pr create .*--assignee lmilbaum" "$fx/gh-calls.log"
   need contains "Closes #41" "$fx"/body-*.md
   need contains "$std_checklist" "$fx"/body-*.md
-  need contains "stub why, call 1" "$fx"/body-*.md
+  need contains "stub summary, call 1" "$fx"/body-*.md
   need contains "$footer_text" "$fx"/body-*.md
   need_not contains "ISSUE-BODY-MARKER" "$fx"/body-*.md
   # The model: the issue is a data file, not on its command line.
