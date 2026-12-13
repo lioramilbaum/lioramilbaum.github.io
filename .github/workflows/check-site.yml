@@ -91,7 +91,7 @@ jobs:
         # uv is pinned so `uv sync --locked` behaves the same on every run; Renovate moves this version.
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.13"
+          version: "0.13.15"
           enable-cache: false
 
       - name: Test story.py
