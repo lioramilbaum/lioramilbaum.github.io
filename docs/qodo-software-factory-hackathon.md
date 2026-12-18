@@ -22,7 +22,7 @@ This site has five pages and eleven written rules. Here is what happens between 
 3. **Implement and review. Agents do this.** One agent builds and a second one reviews. A new check has to fail once in CI before I believe it.
 4. **One commit, one pull request. CI and Qodo check it.** CI runs the site's checks and Qodo reviews the change. Every finding is fixed or dismissed before the merge.
 5. **The approval workflow. Qodo runs it.** A clean review earned a "Qodo approved" label. Changes to my workflow files never got one, however clean they were. Those came to me.
-6. **Merge. I press the button.** A workflow then filed the evidence for the change in [deliveries](https://github.com/lioramilbaum/lioramilbaum.github.io/tree/main/deliveries): the CI run, the review history, and a screenshot if the homepage changed.
+6. **Merge. I press the button.** A workflow then filed the evidence for the change in [deliveries](https://github.com/lioramilbaum/lioramilbaum.github.io/tree/00bd7e8fa7f51d901d8b1535a591a5ac1b2bf7cd/deliveries): the CI run, the review history, and a screenshot if the homepage changed.
 
 ### This week's catch
 
@@ -71,4 +71,4 @@ When I read back Qodo's reviews of six pull requests, five had the same bug in d
 ## The factory's artifacts
 
 - [AGENTS.md](https://github.com/lioramilbaum/lioramilbaum.github.io/blob/main/AGENTS.md): the rules every change follows.
-- [deliveries/](https://github.com/lioramilbaum/lioramilbaum.github.io/tree/main/deliveries): one delivery doc per PR from the hackathon.
+- [deliveries/](https://github.com/lioramilbaum/lioramilbaum.github.io/tree/00bd7e8fa7f51d901d8b1535a591a5ac1b2bf7cd/deliveries): one delivery doc per PR from the hackathon, as they were before I removed the folder from the site's source.

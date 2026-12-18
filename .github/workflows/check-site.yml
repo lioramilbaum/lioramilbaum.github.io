@@ -61,7 +61,7 @@ jobs:
           fi
 
       - name: Install jq
-        # scripts/test-delivery.sh filters its gh stub's output with jq.
+        # scripts/test-qodo-status.sh filters its gh stub's output with jq.
         shell: bash
         run: command -v jq >/dev/null || { sudo apt-get update && sudo apt-get install -y jq; }
 
@@ -71,20 +71,20 @@ jobs:
         shell: bash
         run: bash scripts/test-agent.sh
 
-      - name: Test delivery scripts
-        # Tests check-delivery.sh and qodo-status.sh themselves, so it runs on Renovate PRs too.
+      - name: Test qodo-status.sh
+        # Offline: against a gh stub.
         shell: bash
-        run: bash scripts/test-delivery.sh
+        run: bash scripts/test-qodo-status.sh
 
       - name: Snapshot script test
         # Runs only when this PR changes scripts/snapshot-site.sh, which includes
-        # Renovate's Playwright pin bumps.
+        # Renovate's Playwright pin bumps, or its test.
         shell: bash
         run: |
-          if git diff --quiet HEAD^1 HEAD -- scripts/snapshot-site.sh; then
-            echo "scripts/snapshot-site.sh is unchanged; skipping the snapshot test"
+          if git diff --quiet HEAD^1 HEAD -- scripts/snapshot-site.sh scripts/test-snapshot-site.sh; then
+            echo "scripts/snapshot-site.sh and its test are unchanged; skipping the snapshot test"
           else
-            bash scripts/test-delivery.sh --snapshot
+            bash scripts/test-snapshot-site.sh
           fi
 
       - name: Set up uv
@@ -108,21 +108,3 @@ jobs:
         # No GITHUB_TOKEN: the script comes from the PR. The comment lookups use the
         # unauthenticated API (60 requests an hour per IP); a rate limit only warns.
         run: bash scripts/check-links.sh
-
-  delivery-doc:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # The merge commit and its base-branch parent (HEAD^1): check-delivery.sh lists the PR's changes between them, and fetches a docs PR's merged head itself.
-          fetch-depth: 2
-          persist-credentials: false
-
-      - name: Check the delivery doc
-        # Renovate PRs are exempt (AGENTS.md rule 6): they get no delivery doc, before or after the merge, and automerge once checks pass.
-        if: github.event.pull_request.user.login != 'renovate[bot]'
-        shell: bash
-        run: bash scripts/check-delivery.sh
