@@ -206,17 +206,19 @@ echo "build failed: _site/index.html is missing (fixture)"
 exit 1
 STUB
 
-# qodo-status.sh's stand-in: logs its arguments, then prints the next line of qodo-plan, "EXIT OPEN"
-# (OPEN "-" or absent: no open line). setup_repos also copies it to main's scripts/qodo-status.sh.
+# qodo-status.sh's stand-in: logs its arguments, then prints the next line of qodo-plan, "EXIT OPEN
+# REVIEW" (OPEN "-" or absent: no open line; REVIEW absent: no review line). setup_repos also copies
+# it to main's scripts/qodo-status.sh.
 cat > "$bin/agent-test-qodo" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 fx=$HOME
 echo "$*" >> "$fx/qodo-calls.log"
 step=$(agent-test-plan "$fx/qodo-plan" "$fx/qodo-plan-count")
-read -r rc open <<< "$step" || true
+read -r rc open review <<< "$step" || true
 open=${open:--}
 echo "head: 1111111111111111111111111111111111111111"
+if [ -n "$review" ]; then echo "review: $review"; fi
 if [ "$open" != - ]; then echo "open: $open"; fi
 if [ -e "$fx/qodo-leak" ]; then echo "leaked: $AGENT_FORK_TOKEN and $CLAUDE_CODE_OAUTH_TOKEN"; fi
 echo "status: stub"
@@ -650,6 +652,44 @@ case_f_qodo_never_settles() {
   need test "$(wc -l < "$fx/qodo-calls.log" | tr -d ' ')" -eq 40
   need grep -q 'still waiting for Qodo' "$fx"/body-*.md
   need test "$(cat "$fx/claude-count")" -eq 1
+}
+
+case_f_no_qodo_review() {
+  new_case
+  printf '4 none none\n' > "$fx/qodo-plan"
+  run_runner 41
+  need test "$rc_runner" -eq 0
+  need test "$(wc -l < "$fx/qodo-calls.log" | tr -d ' ')" -eq 20
+  need test "$(cat "$fx/claude-count")" -eq 1
+  need grep -q '^pr checks 99 ' "$fx/gh-calls.log"
+  need grep -qF 'skipped: Qodo has not reviewed PR 99 after 20 polls' "$fx/runner.log"
+  need grep -q '^pr comment 99 .*Qodo did not review this head' "$fx/gh-calls.log"
+  need grep -q '^issue comment 41 .*Qodo did not review the head' "$fx/gh-calls.log"
+  need_not grep -q 'lists no open findings' "$fx/gh-calls.log"
+  need grep -qF -- '--add-label agent-done' "$fx/gh-calls.log"
+}
+
+case_f_qodo_still_waits() {  # case_f_qodo_still_waits CALLS PLAN_LINE...
+  local calls=$1
+  shift
+  new_case
+  printf '%s\n' "$@" > "$fx/qodo-plan"
+  run_runner 41
+  need test "$rc_runner" -ne 0
+  need test "$(wc -l < "$fx/qodo-calls.log" | tr -d ' ')" -eq "$calls"
+  need grep -q 'still waiting for Qodo' "$fx"/body-*.md
+  need_not grep -q '^pr checks' "$fx/gh-calls.log"
+  need_not grep -q -- '--add-label agent-done' "$fx/gh-calls.log"
+}
+
+case_f_late_review() {
+  new_case
+  { yes '4 none none' | head -n 19 || true; echo '0 0'; } > "$fx/qodo-plan"
+  run_runner 41
+  need test "$rc_runner" -eq 0
+  need test "$(wc -l < "$fx/qodo-calls.log" | tr -d ' ')" -eq 20
+  need grep -q "^pr comment 99 .*Qodo's latest review of this head lists no open findings" "$fx/gh-calls.log"
+  need_not grep -q 'Qodo did not review' "$fx/gh-calls.log"
 }
 
 case_g_qodo_unknown_layout() {
@@ -1471,6 +1511,12 @@ run_case "d: the build fails once, the model gets the build log, the run carries
 run_case "e: Qodo open every round, three rounds, leases, stop names round 3 of 3" case_e_qodo_three_rounds
 run_case "e: Qodo clears after one fix round, the PR is ready" case_e_qodo_clears_after_fix
 run_case "f: Qodo never settles, the wait ends after 20 minutes" case_f_qodo_never_settles
+run_case "f: no Qodo review, the run goes on to CI and says so" case_f_no_qodo_review
+run_case "f: a Qodo review that appears on the last poll is read" case_f_late_review
+run_case "f: a Qodo comment that names no commit, the wait ends in a stop" case_f_qodo_still_waits 40 "4 0 https://example.com/c"
+run_case "f: Qodo stays in its quiet period, the wait ends in a stop" case_f_qodo_still_waits 40 "2 0"
+run_case "f: a Qodo review that disappears during the wait, the wait ends in a stop" case_f_qodo_still_waits 40 "2 0" "4 none none"
+run_case "f: no Qodo review after a fix round, the wait ends in a stop" case_f_qodo_still_waits 41 "0 2" "4 none none"
 run_case "g: Qodo lists an unknown layout, stop at once" case_g_qodo_unknown_layout
 run_case "g: Qodo skipped the review as trivial, stop at the qodo stage with the owner's message" case_g_qodo_skipped
 run_case "h: the model runs with the restricted mode, exact allow and deny rules, a throwaway HOME" case_h_model_flags

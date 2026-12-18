@@ -24,14 +24,15 @@
 # AGENT_PR_TOKEN is gh's token (the PR, the labels, the comments, the PR head's checks).
 #
 # Labels: ready-for-agent (the owner's trigger; removed on a stop), agent-working (while the run
-# works), agent-stuck (the run stopped; its comment says where) and agent-done (Qodo's latest review
-# lists no open finding and CI has passed on the PR head: the PR is ready for the owner to review
-# and merge).
+# works), agent-stuck (the run stopped; its comment says where) and agent-done (CI has passed on
+# the PR head, and Qodo's latest review lists no open finding or Qodo did not review the PR, which
+# the run's comment says: the PR is ready for the owner to review and merge).
 #
 # Test hooks: AGENT_CHECKS (the clone's copy of the checks' command, run by bash -c in its check
 # container; default bash scripts/check-site.sh _site), AGENT_SLEEP (replaces sleep), AGENT_FORK_URL
 # (the fork's git URL), AGENT_CHECK_RETRIES (2), AGENT_QODO_ROUNDS (3), AGENT_QODO_POLLS (40 polls,
-# 30 s apart: 20 minutes), AGENT_CI_POLLS (40 polls, 30 s apart: 20 minutes), AGENT_MAX_TURNS (120),
+# 30 s apart: 20 minutes), AGENT_NO_REVIEW_POLLS (20 polls, 30 s apart: 10 minutes), AGENT_CI_POLLS
+# (40 polls, 30 s apart: 20 minutes), AGENT_MAX_TURNS (120),
 # AGENT_DENIED_DIRS (the Read-denied directories, colon-separated, in place of the defaults). docker,
 # gh, git and jq are found on PATH.
 set -Eeuo pipefail
@@ -48,6 +49,7 @@ model='claude-opus-5-5'
 check_retries=${AGENT_CHECK_RETRIES:-2}
 qodo_rounds=${AGENT_QODO_ROUNDS:-3}
 qodo_polls=${AGENT_QODO_POLLS:-40}
+no_review_polls=${AGENT_NO_REVIEW_POLLS:-20}
 ci_polls=${AGENT_CI_POLLS:-40}
 max_turns=${AGENT_MAX_TURNS:-120}
 poll_seconds=30
@@ -84,7 +86,7 @@ work='' io='' priv='' home='' image='' claude='' agent_modules=''
 runas_uid='' runas_gid='' claude_deny=()
 claude_tools=(Read Edit Write Glob Grep)
 stage='start' where='' last_log='' stopped='' calls=0 round=0
-config_sum_before='' host_sums_before='' qodo_out='' in_qodo_round='' verdicts_note=''
+config_sum_before='' host_sums_before='' qodo_out='' in_qodo_round='' verdicts_note='' no_review=''
 
 usage() {
   echo "usage: scripts/agent-run.sh --issue N" >&2
@@ -398,20 +400,29 @@ open_pr() {
 }
 
 # wait_for_qodo: polls qodo-status.sh until Qodo's review of the head has settled (exit 0), and
-# sets qodo_out. Exits 2, 3 and 4 mean wait; anything else stops the run.
+# sets qodo_out. Exits 2, 3 and 4 mean wait; anything else stops the run. When every poll before the
+# first fix round finds no Qodo review comment at all (exit 4, review: none), it sets no_review after
+# no_review_polls polls and the run goes on to CI. A comment that names no commit is not that: Qodo
+# may have failed, so the wait goes on and stops.
 wait_for_qodo() {
   stage=qodo
-  local polls=0 rc
+  local polls=0 rc seen=''
   while :; do
     verify
     rc=0
     qodo_out=$(GH_TOKEN="$AGENT_PR_TOKEN" bash "$priv/main/scripts/qodo-status.sh" --pr "$pr" --fetch origin) || rc=$?
     case "$rc" in
       0) return 0 ;;
-      2 | 3 | 4) ;;
+      2 | 3) seen=1 ;;
+      4) if ! grep -qx 'review: none' <<< "$qodo_out"; then seen=1; fi ;;
       *) stop "qodo-status.sh failed (exit $rc): $(redact <<< "$qodo_out")" ;;
     esac
     polls=$((polls + 1))
+    if [[ -z "$seen" && $round -eq 0 && $polls -ge $no_review_polls ]]; then
+      no_review=1
+      echo "skipped: Qodo has not reviewed PR $pr after $polls polls (10 minutes), so the run goes on to CI without a Qodo review"
+      return 0
+    fi
     if [[ $polls -ge $qodo_polls ]]; then
       stop "The agent is still waiting for Qodo's review of the head after $qodo_polls polls (20 minutes). The PR stays open for the owner."
     fi
@@ -488,12 +499,14 @@ implement() {
 }
 
 # qodo_loop: waits for Qodo, then has the model fix or give a verdict on each finding, and pushes
-# the amended commit. Up to qodo_rounds rounds. Qodo lists no open finding: the run is done.
+# the amended commit. Up to qodo_rounds rounds. Qodo lists no open finding, or did not review the PR
+# (no_review): the loop is done.
 qodo_loop() {
   local open old
   while :; do
     where="after $round of $qodo_rounds fix rounds"
     wait_for_qodo
+    if [[ -n "$no_review" ]]; then return 0; fi
     open=$(sed -n 's/^open: //p' <<< "$qodo_out")
     case "$open" in
       0) return 0 ;;
@@ -556,13 +569,19 @@ wait_for_ci() {
   done
 }
 
-# ready: Qodo's latest review lists no open finding, and CI has passed on the head. The owner merges;
-# the agent never does.
+# ready: Qodo's latest review lists no open finding, or Qodo did not review the PR and the comments
+# say so; CI has passed on the head. The owner merges; the agent never does.
 ready() {
   stage='done'; where=''
-  pr_gh pr comment "$pr" --repo "$repo" --body "The agent run is done: Qodo's latest review of this head lists no open findings, and CI has passed on it. Ready for the owner to review. The owner merges; the agent does not." >/dev/null \
+  local pr_text="Qodo's latest review of this head lists no open findings, and CI has passed on it. Ready for the owner to review."
+  local issue_text="Qodo's latest review lists no open findings, and CI has passed."
+  if [[ -n "$no_review" ]]; then
+    pr_text="Qodo did not review this head (no Qodo review on the PR after $no_review_polls polls, 10 minutes), and CI has passed on it. Ready for the owner to review, and to decide whether to merge without a Qodo review (AGENTS.md rule 9)."
+    issue_text="Qodo did not review the head, and CI has passed."
+  fi
+  pr_gh pr comment "$pr" --repo "$repo" --body "The agent run is done: $pr_text The owner merges; the agent does not." >/dev/null \
     || echo "warning: could not comment on PR $pr" >&2
-  pr_gh issue comment "$issue" --repo "$repo" --body "PR #$pr is ready for the owner: Qodo's latest review lists no open findings, and CI has passed." >/dev/null \
+  pr_gh issue comment "$issue" --repo "$repo" --body "PR #$pr is ready for the owner: $issue_text" >/dev/null \
     || echo "warning: could not comment on issue #$issue" >&2
   pr_gh issue edit "$issue" --repo "$repo" --remove-label agent-working >/dev/null || true
   if status_label_ok agent-done; then
