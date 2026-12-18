@@ -28,10 +28,9 @@
 # The review is the latest comment by qodo-code-review or qodo-code-review[bot] (exact logins),
 # whose body contains "Code Review by Qodo". It names the commit it reviewed in its marker
 # (<!-- .../commit/<sha> -->). The same commit as the head: matches-head yes.
-# Otherwise the two commits' content digests are compared (scripts/check-delivery.sh
-# --digest, which leaves out the delivery doc), so an amend that only adds the doc still
-# matches: matches-head digest. The quiet time runs from the comment's lastEditedAt, or
-# its createdAt if it was never edited.
+# Otherwise the two commits' tree ids are compared (git's digest of a commit's whole content),
+# so an amend that only rewords the commit still matches: matches-head digest. The quiet time
+# runs from the comment's lastEditedAt, or its createdAt if it was never edited.
 #
 # Test hooks: QODO_STATUS_NOW (ISO UTC, YYYY-MM-DDTHH:MM:SSZ) replaces the clock. gh is
 # found on PATH.
@@ -85,11 +84,6 @@ now_epoch=$EPOCH
 pr_field() { gh pr view "$pr" --repo "$repo" --json "$1" --jq ".$1" || die "could not read PR $pr with gh"; }
 head_sha=$(pr_field headRefOid)
 [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]] || die "PR $pr head is not a commit SHA: $head_sha"
-created=$(pr_field createdAt)
-ref=$(pr_field headRefName)
-
-# The delivery doc's name, as the hackathon's docs were named: the PR open date (UTC) and the branch without its type prefix.
-doc="deliveries/${created%%T*}-${ref#*/}.md"
 
 # Comments are read: paged, one scalar line per record, with
 # "|" as the separator (a non-whitespace IFS keeps empty fields).
@@ -148,7 +142,8 @@ fetch_commit() {
   git fetch --no-tags --quiet --depth=1 -- "$fetch" "$1" 2>/dev/null || true
   have_commit "$1"
 }
-digest_of() { bash "$root/scripts/check-delivery.sh" --digest "$1" "$doc"; }
+# tree_of SHA: the id of the commit's tree. It fails when the tree is not in this clone.
+tree_of() { git rev-parse --verify --quiet "$1^{tree}"; }
 
 open=none
 if [[ -z "$qodo_at" ]]; then
@@ -189,10 +184,9 @@ else
       have_commit "$head_sha" || fetch_commit "$head_sha" \
         || die "commit $head_sha is not in this clone; fetch it and run again"
       if have_commit "$reviewed" || fetch_commit "$reviewed"; then
-        reviewed_digest=$(digest_of "$reviewed") || die "could not compute the content digest of $reviewed"
-        head_digest=$(digest_of "$head_sha") || die "could not compute the content digest of $head_sha"
-        [[ -n "$reviewed_digest" && -n "$head_digest" ]] || die "the content digest of $reviewed or $head_sha is empty"
-        if [[ "$reviewed_digest" == "$head_digest" ]]; then matches=digest; fi
+        reviewed_tree=$(tree_of "$reviewed") || die "could not read the tree of $reviewed"
+        head_tree=$(tree_of "$head_sha") || die "could not read the tree of $head_sha"
+        if [[ "$reviewed_tree" == "$head_tree" ]]; then matches=digest; fi
       elif [[ -n "$fetch" ]]; then
         echo "note: the reviewed commit $reviewed could not be fetched from $fetch; it counts as other content" >&2
       else

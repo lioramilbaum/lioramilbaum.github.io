@@ -212,7 +212,7 @@ for u in \
   https://github.com/qodo-hackathon/software-factory-hackathon/discussions/22#discussioncomment-19955747 \
   https://github.com/qodo-hackathon/software-factory-hackathon/discussions/23#discussioncomment-20044052 \
   https://github.com/lioramilbaum/lioramilbaum.github.io/blob/main/AGENTS.md \
-  https://github.com/lioramilbaum/lioramilbaum.github.io/tree/main/deliveries; do
+  https://github.com/lioramilbaum/lioramilbaum.github.io/tree/00bd7e8fa7f51d901d8b1535a591a5ac1b2bf7cd/deliveries; do
   grep -Fq "href=\"$u\"" "$hackathon" || fail "hackathon page link missing: $u" "$hackathon_md"
 done
 
@@ -430,7 +430,7 @@ while IFS= read -r -d '' html; do
   done < <(grep -oE '<meta property="og:image" content="[^"]*">' "$html" | sed -E 's/.*content="([^"]*)">/\1/')
 done < <(find "$site" -name '*.html' -print0)
 
-for repo_only in CNAME scripts deliveries .claude .github AGENTS.md AGENTS.html; do
+for repo_only in CNAME scripts .claude .github AGENTS.md AGENTS.html; do
   test ! -e "$site/$repo_only" || fail "repo-only path published: $repo_only" _config.yml
 done
 

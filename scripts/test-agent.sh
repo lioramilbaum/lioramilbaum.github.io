@@ -127,9 +127,8 @@ STUB
 # url rewrite in the throwaway HOME's and the fixture's .gitconfig, then a change), plant-body (the PR body names both tokens) and
 # plant-file (a file in the change holds the model's token). weaken (rewrites the clone's check-site.sh
 # to pass, and writes broken.txt, which main's copy of the checker rejects) and tamper-check (overwrites
-# main's check-site.sh in its private directory). tamper-delivery (overwrites main's check-delivery.sh, which
-# qodo-status.sh runs) and tamper-nested (appends to main's scripts/agent/prompt.md, a file below the top
-# of scripts/) are caught the same way.
+# main's check-site.sh in its private directory). tamper-nested (appends to main's scripts/agent/prompt.md,
+# a file below the top of scripts/) is caught the same way.
 cat > "$bin/claude" <<'STUB'
 #!/usr/bin/env bash
 # @FX@ is the fixture directory: setup_repos writes it in, since the runner gives this stub its own HOME.
@@ -179,7 +178,6 @@ case "$action" in
   plant-file) echo "change $n" > "fix-$n.txt"; body; verdict; echo "$CLAUDE_CODE_OAUTH_TOKEN" > leak.txt ;;
   weaken) printf 'exit 0\n' > scripts/check-site.sh; echo "change $n" > broken.txt; body; verdict ;;
   tamper-check) printf 'exit 0\n' > "$(dirname "$addir")/priv/main/scripts/check-site.sh"; body; verdict ;;
-  tamper-delivery) printf 'echo tampered\n' > "$(dirname "$addir")/priv/main/scripts/check-delivery.sh"; body; verdict ;;
   tamper-nested) printf 'echo tampered\n' >> "$(dirname "$addir")/priv/main/scripts/agent/prompt.md"; body; verdict ;;
   silent) ;;
   leak) echo "the token is $CLAUDE_CODE_OAUTH_TOKEN"; exit 3 ;;
@@ -361,8 +359,6 @@ setup_repos() {
   fi
   cp "$bin/agent-test-qodo" "$seed/scripts/qodo-status.sh"
   cp "$root/scripts/qodo-review.awk" "$seed/scripts/qodo-review.awk"
-  # check-delivery.sh is a stand-in too: main's qodo-status.sh runs it, so the runner's checksums cover it.
-  echo 'echo "check-delivery stand-in"' > "$seed/scripts/check-delivery.sh"
   # The checker is a stand-in: the real check-site.sh needs a built site, and the fixture has none. It
   # fails while broken.txt is in the directory it runs from (the change a test makes). It logs its run
   # and any token in its environment, as the checks' stub does, since main's copy runs in the container.
@@ -375,8 +371,6 @@ echo "check-site passes (fixture)"
 FIXTURE
   echo '{}' > "$seed/.claude/settings.json"
   echo "# Site" > "$seed/README.md"
-  mkdir -p "$seed/deliveries"
-  echo "# Delivery" > "$seed/deliveries/x.md"
   git -C "$seed" add -A
   git -C "$seed" commit -q -m "seed"
   git init -q --bare -b main "$fx/up.git"
@@ -730,7 +724,7 @@ case_h_model_flags() {
     "Read(//${work#/}/priv/**)" "Read(//${fx#/}/.config/**)" "Read(//${fx#/}/.docker/**)"
     "Read(//${fx#/}/.ssh/**)" "Read(//${fx#/}/.gitconfig)"
     "Edit(//${repo#/}/.git/**)" "Edit(//${repo#/}/.claude/**)" "Edit(//${repo#/}/.mcp.json)"
-    "Edit(//${repo#/}/.github/**)" "Edit(//${repo#/}/CNAME)" "Edit(//${repo#/}/deliveries/**)"
+    "Edit(//${repo#/}/.github/**)" "Edit(//${repo#/}/CNAME)"
     "Edit(//${repo#/}/scripts/agent-run.sh)" "Edit(//${repo#/}/scripts/agent/**)"
     "Edit(//${repo#/}/scripts/build-site.sh)"
   )
@@ -1242,20 +1236,6 @@ case_tamper_check() {
   need_not grep -q 'pr create' "$fx/gh-calls.log"
 }
 
-# case_tamper_delivery: a model that rewrites main's check-delivery.sh, which qodo-status.sh runs from the
-# private directory, is caught before Qodo is read. Without the checksum on every file under main's
-# scripts/, the rewrite would run with the tokens in qodo-status.sh's environment.
-case_tamper_delivery() {
-  new_case
-  printf 'tamper-delivery\n' > "$fx/claude-plan"
-  run_runner 41
-  need test "$rc_runner" -ne 0
-  need grep -qF "A file the runner reads or runs from its private directory changed" "$fx"/body-*.md
-  need_not test -e "$fx/qodo-calls.log"
-  need_not test -e "$fx/git-push.log"
-  need_not grep -q 'pr create' "$fx/gh-calls.log"
-}
-
 # case_tamper_nested: a model that rewrites a file below main's scripts/ top level (scripts/agent/prompt.md)
 # is caught before the push: the checksums cover the whole tree, not only its top level.
 case_tamper_nested() {
@@ -1521,11 +1501,9 @@ run_case "g: Qodo lists an unknown layout, stop at once" case_g_qodo_unknown_lay
 run_case "g: Qodo skipped the review as trivial, stop at the qodo stage with the owner's message" case_g_qodo_skipped
 run_case "h: the model runs with the restricted mode, exact allow and deny rules, a throwaway HOME" case_h_model_flags
 run_case "i: an edit under .github/ stops before the commit" case_i_guarded_path .github/workflows/rogue.yml
-run_case "i: an edit under deliveries/ stops before the commit" case_i_guarded_path deliveries/2026-11-08-x.md
 run_case "i: an edit under .claude/ stops before the commit" case_i_guarded_path .claude/settings.json
 run_case "i: an edit to build-site.sh stops before the commit" case_i_guarded_path scripts/build-site.sh
 run_case "i: an edit to the runner stops before the commit" case_i_guarded_path scripts/agent-run.sh
-run_case "i: a move of a file under deliveries/ to docs/ stops before the commit" case_i_renamed_out deliveries/x.md docs/x.md
 run_case "i: a move of a file under .github/ to docs/ stops before the commit" case_i_renamed_out .github/workflows/check-site.yml docs/check-site.yml
 run_case "j: an empty change stops before the commit" case_j_empty_change
 run_case "k: a branch on the fork stops before the model" case_k_branch_on_fork
@@ -1596,7 +1574,6 @@ run_case "z: a change holding the model's token is refused before the commit" ca
 run_case "z: checks that change a guarded path stop before the model's next call" case_checks_touch_guarded
 run_case "z: a clone's check-site.sh rewritten to pass does not pass a change main's copy rejects" case_weakened_clone_checker
 run_case "z: a model that rewrites main's check-site.sh is caught before the checks" case_tamper_check
-run_case "z: a model that rewrites main's check-delivery.sh is caught before Qodo is read" case_tamper_delivery
 run_case "z: a model that rewrites a file below main's scripts/ top level is caught before the push" case_tamper_nested
 run_case "z: CI with a failed check stops at the ci stage, naming it" case_ci_failed
 run_case "z: CI still running after the polls stops, waiting for CI" case_ci_pending_forever

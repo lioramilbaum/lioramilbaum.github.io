@@ -55,8 +55,8 @@ max_turns=${AGENT_MAX_TURNS:-120}
 poll_seconds=30
 checks_default='bash scripts/check-site.sh _site'
 # Paths a run never changes: the workflows, the agent's own config (.claude/ and .mcp.json are read
-# when the model starts), the runner and its prompt and dependencies, the delivery docs, and CNAME.
-guarded='^(\.github/|\.claude/|\.mcp\.json$|scripts/agent-run\.sh$|scripts/agent/|scripts/build-site\.sh$|deliveries/|CNAME$)'
+# when the model starts), the runner and its prompt and dependencies, and CNAME.
+guarded='^(\.github/|\.claude/|\.mcp\.json$|scripts/agent-run\.sh$|scripts/agent/|scripts/build-site\.sh$|CNAME$)'
 # shellcheck disable=SC2016 # GraphQL variables, not the shell
 review_query='query($owner: String!, $name: String!, $n: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
@@ -110,7 +110,7 @@ config_sum() { cksum < "$root/.git/config"; }
 # host_sums: the checksums of the files this process reads or runs from $priv, the 0700 directory
 # the model's rules keep it out of: the askpass script git calls with the fork token, the prompt, and
 # every file under main's scripts/ (the build wrapper, the checker, the qodo status script and what it
-# runs or reads, such as check-delivery.sh and qodo-review.awk, and snapshot-site.sh for the image's
+# runs or reads, such as qodo-review.awk, and snapshot-site.sh for the image's
 # pin). Each file is named in the sums, and the list is sorted, so an added, removed or renamed file
 # changes them too.
 host_sums() {
@@ -691,7 +691,7 @@ main() {
   for d in "${read_files[@]}"; do claude_deny+=("$(rule Read "$d")"); done
   claude_deny+=(
     "$(rule Edit "$root/.git/**")" "$(rule Edit "$root/.claude/**")" "$(rule Edit "$root/.mcp.json")"
-    "$(rule Edit "$root/.github/**")" "$(rule Edit "$root/CNAME")" "$(rule Edit "$root/deliveries/**")"
+    "$(rule Edit "$root/.github/**")" "$(rule Edit "$root/CNAME")"
     "$(rule Edit "$root/scripts/agent-run.sh")" "$(rule Edit "$root/scripts/agent/**")"
     "$(rule Edit "$root/scripts/build-site.sh")"
   )

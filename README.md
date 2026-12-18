@@ -95,4 +95,4 @@ I'm Liora Milbaum, a platform engineering architect working across DevOps, AI an
 
 ## Open Source
 
-- [lioramilbaum.github.io](https://github.com/lioramilbaum/lioramilbaum.github.io): the source of this site, with its rules, checks and a delivery doc for each pull request made during the hackathon.
+- [lioramilbaum.github.io](https://github.com/lioramilbaum/lioramilbaum.github.io): the source of this site, with its rules and checks.
