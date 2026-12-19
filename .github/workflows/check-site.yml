@@ -61,20 +61,15 @@ jobs:
           fi
 
       - name: Install jq
-        # scripts/test-qodo-status.sh filters its gh stub's output with jq.
+        # scripts/test-agent.sh's gh stub and the runner it tests use jq.
         shell: bash
         run: command -v jq >/dev/null || { sudo apt-get update && sudo apt-get install -y jq; }
 
       - name: Test the agent runner
-        # Offline: scripts/agent-run.sh against stubs of docker, gh, claude, the checks and qodo-status.sh,
+        # Offline: scripts/agent-run.sh against stubs of docker, gh, claude and the checks,
         # and build-site.sh's directory argument against a docker stub.
         shell: bash
         run: bash scripts/test-agent.sh
-
-      - name: Test qodo-status.sh
-        # Offline: against a gh stub.
-        shell: bash
-        run: bash scripts/test-qodo-status.sh
 
       - name: Snapshot script test
         # Runs only when this PR changes scripts/snapshot-site.sh, which includes

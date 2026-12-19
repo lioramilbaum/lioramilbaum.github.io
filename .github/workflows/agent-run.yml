@@ -30,7 +30,7 @@ jobs:
       github.event.issue.user.login == 'lmilbaum' &&
       !github.event.issue.pull_request
     runs-on: ubuntu-26.04
-    # Three Qodo rounds of up to 20 minutes each, plus the checks and the model's calls.
+    # The checks, the model's calls, and up to 20 minutes of waiting for CI on the PR head.
     timeout-minutes: 180
     steps:
       - name: Checkout main

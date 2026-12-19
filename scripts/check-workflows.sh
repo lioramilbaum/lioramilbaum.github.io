@@ -81,7 +81,7 @@ files.each do |path|
     jobs.each do |jid, job|
       next report.call(name, "job #{jid} is not a mapping") unless job.is_a?(Hash)
       report.call(name, "job #{jid} runs-on is not ubuntu-26.04") unless job["runs-on"] == "ubuntu-26.04"
-      report.call(name, "job #{jid} timeout-minutes is not 180 (three Qodo rounds of 20 minutes, the checks and the model's calls)") unless job["timeout-minutes"] == 180
+      report.call(name, "job #{jid} timeout-minutes is not 180 (the checks, the model's calls and up to 20 minutes of waiting for CI)") unless job["timeout-minutes"] == 180
       report.call(name, "job #{jid} has its own permissions") if job.key?("permissions")
       report.call(name, "job #{jid} has its own env or defaults; the three secrets are set on the run step only") if job.key?("env") || job.key?("defaults")
       job_if = job["if"].to_s
