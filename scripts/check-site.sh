@@ -39,6 +39,9 @@ grep -q 'href="https://github.com/lioramilbaum/projectmesh"' <<<"$(section "AI")
 grep -q 'href="/docs/qodo-software-factory-hackathon/"' <<<"$(section "AI")" \
   || fail "Qodo hackathon page link missing from AI"
 
+grep -q 'href="/docs/shipped-26/"' <<<"$(section "Open Source")" \
+  || fail "Shipped '26 page link missing from Open Source" docs/shipped-26.md
+
 grep -Eq '<h2[^>]*>News</h2>' "$page" || fail "missing section: ## News"
 # Everything above the Platform Engineering heading must hold the News heading.
 grep -Eq '<h2[^>]*>News</h2>' <<<"$(sed '/<h2[^>]*>Platform Engineering<\/h2>/,$d' "$page")" \
@@ -354,6 +357,53 @@ elif grep -Fq 'No investigation is published here yet.' "$tools"; then
   fail "Tools I Investigate has $tool_entries entry pages, but the index says none is published" "$tools_md"
 fi
 
+# Shipped ’26 page: the issue's text, with its two links in the content (the layout's
+# <section class="content">), and no figure beyond the issue's. The source writes ’26 with the
+# right single quote, which kramdown keeps, so the text checks match it as built.
+shipped="$site/docs/shipped-26/index.html"
+shipped_md=docs/shipped-26.md
+test -f "$shipped" || fail "Shipped ’26 page was not built at $shipped" "$shipped_md"
+shipped_content=$(sed -n '/<section class="content">/,/<\/section>/p' "$shipped")
+[[ -n "$shipped_content" ]] || fail "Shipped ’26 page has no content section" _layouts/docs.html
+for ref in 'href="https://shipped.gtmagentcy.com/lmilbaum"' 'href="https://github.com/lmilbaum"'; do
+  grep -Fq "$ref" <<<"$shipped_content" || fail "Shipped ’26 page lacks $ref in its content" "$shipped_md"
+done
+for text in '673 commits, 16 repos' 'Longest streak: 32 days' 'Biggest launch: Platform-Engineering' '240 of them co-written with AI'; do
+  grep -Fq "$text" <<<"$shipped_content" || fail "Shipped ’26 page lacks '$text'" "$shipped_md"
+done
+# Each figure in the text must be on the issue's list. The text is the tags stripped, so an
+# <h1> tag name is not a figure; $1 names where the figure is, for the failure message.
+check_figures() {
+  local where=$1 text=$2 figure
+  while IFS= read -r figure; do
+    case "$figure" in
+      26|2026|2027|673|16|32|240) ;;
+      *) fail "$where has figure $figure, which is not in the issue's text" "$shipped_md" ;;
+    esac
+  done < <(sed -E 's/<[^>]*>//g' <<<"$text" | grep -oE '[0-9]+' || true)
+}
+[[ -n "$(sed -E 's/<[^>]*>//g' <<<"$shipped_content" | grep -oE '[0-9]+' || true)" ]] \
+  || fail "Shipped ’26 page has no figures to check" "$shipped_md"
+check_figures "Shipped ’26 page content" "$shipped_content"
+# The title element, and the two meta description tags (their content is in attributes, so
+# the tags are not stripped for these).
+title_line=$(grep -F '<title>' "$shipped" || true)
+[[ -n "$title_line" ]] || fail "Shipped ’26 page has no title element" "$shipped_md"
+check_figures "Shipped ’26 page <title>" "$title_line"
+for meta in 'name="description" content="[^"]*"' 'property="og:description" content="[^"]*"'; do
+  meta_text=$(grep -oE "$meta" "$shipped" || true)
+  [[ -n "$meta_text" ]] || fail "Shipped ’26 page has no ${meta%% *} meta tag" "$shipped_md"
+  check_figures "Shipped ’26 page ${meta%% *} meta tag" "$meta_text"
+done
+# The homepage's list item for the page, one line in the built homepage: its figures
+# are the item's own, not the Open Source section's other items.
+shipped_item=$(grep -F 'href="/docs/shipped-26/"' "$page" || true)
+[[ -n "$shipped_item" ]] || fail "Shipped ’26 list item missing from the homepage's Open Source section" docs/shipped-26.md
+check_figures "Homepage Open Source item for Shipped ’26 (README.md)" "$shipped_item"
+if grep -Eq 'href="[^":]*\.md"' "$shipped"; then
+  fail "unrewritten .md link on the Shipped ’26 page (jekyll-relative-links)" "$shipped_md"
+fi
+
 # The custom 404 page (issue #229): GitHub Pages serves the site's root 404.html, with
 # HTTP 404, for every missing path, nested ones included. It uses the docs layout and
 # links home. Served at /no/such/page, a relative href or src would resolve under
@@ -444,7 +494,7 @@ listing=$(cd "$site" && find . -name '*.html' -type f) || fail "cannot list the 
 built=()
 while IFS= read -r rel; do if [[ -n "$rel" ]]; then built+=("${rel#./}"); fi; done <<<"$(LC_ALL=C sort <<<"$listing")"
 (( ${#built[@]} > 0 )) || fail "no built HTML pages under $site"
-for need in index.html docs/edge-appliance/glossary.html docs/qodo-software-factory-hackathon/index.html docs/tools/index.html 404.html; do
+for need in index.html docs/edge-appliance/glossary.html docs/qodo-software-factory-hackathon/index.html docs/shipped-26/index.html docs/tools/index.html 404.html; do
   [[ " ${built[*]} " == *" $need "* ]] || fail "required page not built: $need"
 done
 skip_pages=()

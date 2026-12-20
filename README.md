@@ -96,3 +96,4 @@ I'm Liora Milbaum, a platform engineering architect working across DevOps, AI an
 ## Open Source
 
 - [lioramilbaum.github.io](https://github.com/lioramilbaum/lioramilbaum.github.io): the source of this site, with its rules and checks.
+- [Shipped ’26: my 2026 in code](docs/shipped-26.md): I pulled my year in code into one manifest.
