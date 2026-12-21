@@ -103,3 +103,10 @@ jobs:
         # No GITHUB_TOKEN: the script comes from the PR. The comment lookups use the
         # unauthenticated API (60 requests an hour per IP); a rate limit only warns.
         run: bash scripts/check-links.sh
+
+      - name: Check Shipped '26 page links
+        # Same as the step above: a dead link warns and does not block.
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        run: bash scripts/check-links.sh _site/docs/shipped-26/index.html

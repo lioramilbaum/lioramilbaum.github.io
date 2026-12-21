@@ -78,6 +78,9 @@ scripts/snapshot-site.sh http://host.docker.internal:4000 _snapshots/preview
 # Check that the hackathon page's external links resolve (network needed; run scripts/build-site.sh first). CI runs this too, as a non-blocking step: a dead link warns. Each run makes about 20 GitHub API requests, of the 60 an hour GitHub allows without a token, so repeat runs get 403s; to raise the limit, run it as `GITHUB_TOKEN=$(gh auth token) bash scripts/check-links.sh` (the token is sent to api.github.com only)
 bash scripts/check-links.sh
 
+# The same link check for the Shipped '26 page's links (network needed; run scripts/build-site.sh first)
+bash scripts/check-links.sh _site/docs/shipped-26/index.html
+
 # Parse the workflow files, check the yearly deploy schedule, and check that no workflow requests statuses: write or runs on pull_request_target, agent-run.yml's pins, agent-labels.yml's pins and deploy-pages.yml's guard, permissions and checkout (Docker, no network)
 scripts/check-workflows.sh
 
