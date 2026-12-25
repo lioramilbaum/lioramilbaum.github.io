@@ -15,15 +15,78 @@
   <link rel="icon" href="{{ '/assets/images/favicon.svg' | relative_url }}" type="image/svg+xml">
   <link rel="apple-touch-icon" href="{{ '/assets/images/apple-touch-icon.png' | relative_url }}">
 
+  <link rel="preload" href="{{ '/assets/fonts/unbounded.woff2' | relative_url }}" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="{{ '/assets/fonts/inter-tight.woff2' | relative_url }}" as="font" type="font/woff2" crossorigin>
+
   <style>
+    /* Fonts: self-hosted under the SIL Open Font License (assets/fonts/*-OFL.txt), Latin subset. */
+    @font-face {
+      font-family: "Unbounded";
+      src: url("{{ '/assets/fonts/unbounded.woff2' | relative_url }}") format("woff2");
+      font-weight: 200 900;
+      font-display: swap;
+    }
+
+    @font-face {
+      font-family: "Inter Tight";
+      src: url("{{ '/assets/fonts/inter-tight.woff2' | relative_url }}") format("woff2");
+      font-weight: 100 900;
+      font-display: swap;
+    }
+
+    @font-face {
+      font-family: "JetBrains Mono";
+      src: url("{{ '/assets/fonts/jetbrains-mono.woff2' | relative_url }}") format("woff2");
+      font-weight: 100 800;
+      font-display: swap;
+    }
+
+    /* Scene colours stay close in lightness to the page colour, so text on them keeps 4.5:1. */
+    :root {
+      color-scheme: light dark;
+      --display: "Unbounded", system-ui, sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, monospace;
+      --ink: #1d2326;
+      --line: #c3cccd;
+      --card: #fff;
+      --coral: #f2635f;
+      --sky-top: #e8f1f2;
+      --sky-low: #ffece6;
+      --t1: #fde8e1;
+      --t2: #f4ebe6;
+      --t3: #e7eeed;
+      --t4: #e4eff0;
+      --edge: #fff;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --ink: #f3f1ee;
+        --line: #46565b;
+        --card: #162326;
+        --sky-top: #10262c;
+        --sky-low: #3d2429;
+        --t1: #46252a;
+        --t2: #38262d;
+        --t3: #1c2f36;
+        --t4: #122a30;
+        --edge: #0d1c20;
+      }
+    }
+
     * {
       margin: 0;
       padding: 0;
       box-sizing: border-box;
     }
 
+    html {
+      scroll-behavior: smooth;
+    }
+
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
+      font-family: "Inter Tight", system-ui, sans-serif;
+      font-size: 1.0625rem;
       line-height: 1.6;
       color: #333;
       background-color: #fff;
@@ -36,53 +99,106 @@
       }
     }
 
+    /* The background: stacked platforms under a dawn sky. They rise as the page scrolls. */
+    .scene {
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      overflow: hidden;
+      background: linear-gradient(var(--sky-top), var(--sky-low) 62%);
+    }
+
+    .scene svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+
+    .scene path {
+      stroke: var(--edge);
+      stroke-width: 1.5;
+    }
+
+    .t1 { fill: var(--t1); --rise: -90px; }
+    .t2 { fill: var(--t2); --rise: -190px; }
+    .t3 { fill: var(--t3); --rise: -310px; }
+    .t4 { fill: var(--t4); --rise: -450px; }
+
     .page {
-      max-width: 40rem;
+      max-width: 72rem;
       margin: 0 auto;
-      padding: 3rem 1.5rem;
-      text-align: center;
+      padding: 0 clamp(1rem, 4vw, 3rem) 3rem;
+    }
+
+    /* Above the sticky section links. Its own layer, so hiding it cannot change how the text
+       around it is smoothed (check-browser.sh compares the two screenshots). */
+    a.skip-link {
+      z-index: 2;
+      will-change: transform;
+    }
+
+    .sections {
+      display: flex;
+      width: fit-content;
+      margin: 1rem 0 0 auto;
+      padding: 0.25rem;
+      border: 1px solid var(--line);
+      border-radius: 0.75rem;
+      background-color: var(--card);
+    }
+
+    .sections a {
+      padding: 0.5rem 0.7rem;
+      border-radius: 0.5rem;
+      font: 500 0.8rem/1.2 var(--mono);
+      color: var(--ink);
+      text-decoration: none;
+    }
+
+    .sections a:hover {
+      text-decoration: underline;
+      text-decoration-color: var(--coral);
+      text-decoration-thickness: 2px;
+      text-underline-offset: 0.35em;
+    }
+
+    .hero {
+      display: grid;
+      align-items: center;
+      gap: 2rem clamp(2rem, 6vw, 5rem);
+      padding: clamp(2rem, 8vh, 6rem) 0 clamp(3rem, 10vh, 7rem);
     }
 
     .avatar {
-      width: 160px;
-      height: 160px;
+      width: clamp(9rem, 30vw, 21rem);
+      height: auto;
+      aspect-ratio: 1;
       border-radius: 50%;
       object-fit: cover;
       display: block;
-      margin: 0 auto 2rem;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-    }
-
-    @media (prefers-color-scheme: dark) {
-      .avatar {
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
-      }
+      box-shadow: 0.9rem 0.9rem 0 var(--coral);
     }
 
     h1 {
-      font-size: 2.5rem;
-      font-weight: 700;
-      margin-bottom: 0.5rem;
-      letter-spacing: -0.02em;
+      width: min-content;
+      margin-bottom: 1.25rem;
+      font: 700 clamp(2.5rem, 8.4vw, 6.25rem)/1 var(--display);
+      letter-spacing: -0.045em;
+      color: var(--ink);
     }
 
     .tagline {
-      font-size: 1rem;
-      color: #666;
-      margin-bottom: 2rem;
-    }
-
-    @media (prefers-color-scheme: dark) {
-      .tagline {
-        color: #999;
-      }
+      max-width: 34ch;
+      font-size: clamp(1.1rem, 1.8vw, 1.35rem);
+      line-height: 1.45;
+      color: inherit;
     }
 
     nav[aria-label="Social links"] {
-      margin: 2rem 0;
+      margin: 1.5rem 0 0.75rem -0.5rem;
       display: flex;
-      justify-content: center;
-      gap: 1.5rem;
+      gap: 0.5rem;
     }
 
     nav[aria-label="Social links"] a {
@@ -118,28 +234,41 @@
       fill: currentColor;
     }
 
-    .content {
-      margin-top: 3rem;
-      text-align: left;
+    .content > p {
+      max-width: 60ch;
+      font-size: 1.2rem;
+    }
+
+    .content > p:first-child {
+      max-width: none;
+      margin-bottom: 1.5rem;
+      text-wrap: balance;
+      font: 500 clamp(1.7rem, 4.6vw, 3.5rem)/1.12 var(--display);
+      letter-spacing: -0.035em;
+      color: var(--ink);
+    }
+
+    .content > p:first-child strong {
+      font-weight: inherit;
     }
 
     .content h2 {
-      font-size: 1.5rem;
-      margin-top: 2rem;
-      margin-bottom: 1rem;
-    }
-
-    .content h2:first-child {
-      margin-top: 0;
+      margin-top: clamp(4rem, 10vh, 6.5rem);
+      padding: 1.25rem 1.5rem 1.25rem 0;
+      border-top: 1px solid var(--line);
+      font: 600 clamp(1.35rem, 2.4vw, 1.75rem)/1.15 var(--display);
+      letter-spacing: -0.03em;
+      color: var(--ink);
+      scroll-margin-top: 4.5rem;
     }
 
     .content ul {
       list-style: none;
-      padding: 0;
     }
 
     .content li {
-      margin-bottom: 0.5rem;
+      margin-bottom: 0.75rem;
+      overflow-wrap: anywhere;
     }
 
     .content a {
@@ -157,15 +286,9 @@
       text-decoration: underline;
     }
 
-    /* News entries: a date and publisher line, the linked title, an optional summary. */
-    .news li {
-      margin-bottom: 1.5rem;
-    }
-
+    /* News and Featured work entries: a label line, the linked title, then paragraphs. */
     .news li > p:first-child {
-      font-size: 0.75rem;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
+      font: 500 0.8rem/1.5 var(--mono);
       color: #666;
     }
 
@@ -175,9 +298,125 @@
       }
     }
 
+    .news li > p:nth-child(2) {
+      margin: 0.35rem 0 0.5rem;
+      font-size: 1.3rem;
+      font-weight: 600;
+      line-height: 1.3;
+    }
+
+    .content .news li {
+      margin-bottom: 2rem;
+    }
+
+    /* Featured work and the next steps: cards, on opaque backgrounds. */
+    #featured-work + ul,
+    #lets-work-together + ul {
+      display: grid;
+      gap: 1rem;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+    }
+
+    #featured-work + ul {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+    }
+
+    #featured-work + ul li,
+    #lets-work-together + ul li {
+      margin: 0;
+      padding: clamp(1.25rem, 3vw, 2rem);
+      border: 1px solid var(--line);
+      border-radius: 1rem;
+      background-color: var(--card);
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    #featured-work + ul li:hover,
+    #lets-work-together + ul li:hover {
+      border-color: var(--coral);
+      box-shadow: 0.4rem 0.4rem 0 var(--coral);
+    }
+
+    #featured-work + ul li > p:nth-child(2) {
+      margin: 0.75rem 0 1rem;
+      font: 600 clamp(1.15rem, 2vw, 1.4rem)/1.25 var(--display);
+      letter-spacing: -0.03em;
+    }
+
+    #featured-work + ul li > p:nth-child(n + 4) {
+      margin-top: 0.75rem;
+    }
+
+    #lets-work-together + ul strong {
+      display: block;
+      margin-bottom: 0.5rem;
+      font: 600 1.15rem/1.3 var(--display);
+      letter-spacing: -0.03em;
+      color: var(--ink);
+    }
+
+    /* Wide screens: the photo beside the name, and each section's heading beside its list. */
+    @media (min-width: 52rem) {
+      .hero {
+        grid-template-columns: 1fr auto;
+        min-height: calc(100svh - 4rem);
+      }
+
+      /* Sticky only here: on a phone it would cover the text. */
+      .sections {
+        position: sticky;
+        top: 1rem;
+        z-index: 1;
+      }
+
+      .hero .avatar {
+        order: 1;
+      }
+
+      .content {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr);
+      }
+
+      .content > p,
+      #featured-work,
+      #featured-work + ul,
+      #lets-work-together,
+      #lets-work-together + ul {
+        grid-column: 1 / -1;
+      }
+
+      .content > h2 + ul:not(#featured-work + ul, #lets-work-together + ul) {
+        margin-top: clamp(4rem, 10vh, 6.5rem);
+        padding-top: 1.25rem;
+        border-top: 1px solid var(--line);
+      }
+    }
+
+    /* Motion is tied to the scroll position, never to a timer, and never hides text. */
+    @supports (animation-timeline: view()) {
+      .scene path {
+        animation: rise linear both;
+        animation-timeline: scroll(root);
+      }
+
+      .content li {
+        animation: settle linear both;
+        animation-timeline: view();
+        animation-range: entry 0% entry 100%;
+      }
+    }
+
+    @keyframes rise {
+      to { transform: translateY(var(--rise)); }
+    }
+
+    @keyframes settle {
+      from { translate: 0 2.5rem; }
+    }
+
     .followers {
-      margin: -1rem 0 2rem;
-      font-size: 0.875rem;
+      font: 500 0.8rem/1.5 var(--mono);
     }
 
     .followers a {
@@ -198,14 +437,13 @@
     footer {
       margin-top: 4rem;
       padding-top: 2rem;
-      border-top: 1px solid #e1e4e8;
+      border-top: 1px solid var(--line);
       font-size: 0.875rem;
       color: #666;
     }
 
     @media (prefers-color-scheme: dark) {
       footer {
-        border-top-color: #30363d;
         color: #999;
       }
     }
@@ -262,8 +500,25 @@
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
+  <div class="scene" aria-hidden="true">
+    <svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMax slice">
+      <path class="t1" d="M-10 560H240C330 560 330 500 420 500H730C820 500 820 585 910 585H1090C1180 585 1180 470 1270 470H1450V1700H-10Z"/>
+      <path class="t2" d="M-10 655H140C230 655 230 610 320 610H550C640 610 640 680 730 680H950C1040 680 1040 600 1130 600H1450V1700H-10Z"/>
+      <path class="t3" d="M-10 720H330C420 720 420 765 510 765H810C900 765 900 700 990 700H1160C1250 700 1250 745 1340 745H1450V1700H-10Z"/>
+      <path class="t4" d="M-10 840H210C300 840 300 800 390 800H670C760 800 760 850 850 850H1030C1120 850 1120 805 1210 805H1450V1700H-10Z"/>
+    </svg>
+  </div>
   <div class="page">
-    <img class="avatar" src="{{ '/assets/images/profile.jpg' | relative_url }}" alt="Photo of {{ page.title }}" width="160" height="160">
+    <nav class="sections" aria-label="Sections">
+      <a href="#news">News</a>
+      <a href="#featured-work">Work</a>
+      <a href="#lets-work-together">Contact</a>
+      <a href="#platform-engineering">Topics</a>
+    </nav>
+
+    <header class="hero">
+    <img class="avatar" src="{{ '/assets/images/profile.jpg' | relative_url }}" alt="Photo of {{ page.title }}" width="800" height="800">
+    <div>
     <h1>{{ page.title }}</h1>
     <p class="tagline">{{ page.description }}</p>
 
@@ -314,6 +569,8 @@
     {%- capture grouped -%}{%- for c in digits -%}{%- if forloop.index0 > 0 -%}{%- assign left = len | minus: forloop.index0 | modulo: 3 -%}{%- if left == 0 -%},{%- endif -%}{%- endif -%}{{ c }}{%- endfor -%}{%- endcapture -%}
     <p class="followers"><a href="https://linkedin.com/in/lmilbaum" rel="me noopener">{{ grouped }} LinkedIn followers · as of {{ site.data.linkedin.as_of | date: "%b %-d, %Y" }}</a></p>
     {%- endif %}
+    </div>
+    </header>
 
     <main id="main" tabindex="-1">
       <section class="content">

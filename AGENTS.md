@@ -128,6 +128,8 @@ Keep the four `##` topic sections with exactly these names: **Platform Engineeri
 **Where:** `_config.yml`, `_layouts/`, the repo root
 
 - No Gemfile, theme gem, non-allowlisted plugins, JS frameworks, CDN fonts, or external CSS. Styles stay inline in the layouts.
+- The homepage's fonts (Unbounded, Inter Tight and JetBrains Mono) are self-hosted in `assets/fonts/`, each with its SIL Open Font License file. The docs pages use system fonts.
+- The homepage's background and entry motion are CSS only and follow the scroll position, never a timer: `scripts/check-browser.sh` compares two screenshots and rejects `<script>`. Keep background colours close in lightness to the page colour, so text on them keeps 4.5:1.
 - Changes to shared elements (favicon links, dark-mode palette `#1a1a1a` / `#e0e0e0` / `#58a6ff`, footer) must be applied to both `_layouts/home.html` and `_layouts/docs.html` in the same PR.
 - Every repo-only file (scripts, config, CI files) must be listed in `_config.yml`'s `exclude:` block.
 

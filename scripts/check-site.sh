@@ -123,6 +123,36 @@ grep -Eq '\.followers a[^{}]*\{[^}]*color: #0366d6;' <<<"$styles" \
 grep -Eq '@media \(prefers-color-scheme: dark\)[[:space:]]*\{[[:space:]]*\.followers a[^{}]*\{[^}]*color: #58a6ff;' <<<"$styles" \
   || fail "no dark-mode .followers a rule with color #58a6ff in the homepage styles" _layouts/home.html
 
+# The homepage's fonts are self-hosted (AGENTS.md rule 4): each @font-face and each preload names
+# a built file under /assets/fonts/, and each family ships its licence.
+faces=$(grep -oE 'src: url\("[^"]*"\)' "$page" | sed -E 's/.*"([^"]*)".*/\1/' || true)
+expected_faces=$(printf '%s\n' /assets/fonts/unbounded.woff2 /assets/fonts/inter-tight.woff2 /assets/fonts/jetbrains-mono.woff2)
+[[ "$faces" == "$expected_faces" ]] \
+  || fail "homepage @font-face files are not the three self-hosted fonts (got: ${faces//$'\n'/ })" _layouts/home.html
+preloads=$(grep -oE '<link rel="preload" href="[^"]*"' "$page" | sed -E 's/.*href="([^"]*)"/\1/' || true)
+[[ -n "$preloads" ]] || fail "font preloads missing from the homepage" _layouts/home.html
+while IFS= read -r font; do
+  grep -Fxq "$font" <<<"$faces" || fail "preloaded file is not one of the homepage's fonts: $font" _layouts/home.html
+done <<<"$preloads"
+while IFS= read -r font; do
+  test -s "$site$font" || fail "font file was not built: $font" _layouts/home.html
+  test -s "$site${font%.woff2}-OFL.txt" || fail "font licence was not built: ${font%.woff2}-OFL.txt" _layouts/home.html
+done <<<"$faces"
+
+# The section links each point at a heading's id, so a renamed heading cannot leave a dead link.
+section_nav=$(sed -n '/<nav class="sections" aria-label="Sections">/,/<\/nav>/p' "$page")
+targets=$(grep -oE 'href="#[^"]+"' <<<"$section_nav" | sed -E 's/href="#([^"]+)"/\1/' || true)
+[[ "$targets" == $'news\nfeatured-work\nlets-work-together\nplatform-engineering' ]] \
+  || fail "section links must be News, Work, Contact, Topics (got: ${targets//$'\n'/ })" _layouts/home.html
+while IFS= read -r id; do
+  grep -Eq "<h2[^>]* id=\"$id\"" "$page" || fail "section link #$id has no matching heading on the homepage" _layouts/home.html
+done <<<"$targets"
+
+# The background is decoration: hidden from assistive technology, with its four layers.
+scene=$(sed -n '/<div class="scene" aria-hidden="true">/,/<\/div>/p' "$page")
+layers=$(grep -oE '<path class="t[1-4]"' <<<"$scene" | wc -l || true)
+(( layers == 4 )) || fail "homepage background has $layers layers inside an aria-hidden .scene; it needs 4" _layouts/home.html
+
 # Featured work and the next steps come after News and before the topic sections.
 # kramdown renders the apostrophe in "Let's" as a typographic quote, so match any.
 together_h='Let[^<]*s work together'
