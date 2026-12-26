@@ -81,6 +81,8 @@ I'm Liora Milbaum, a platform engineering architect working across DevOps, AI an
 
 ## Platform Engineering
 
+- [My blog](https://lmilbaum.substack.com/): articles on platform engineering, engineering leadership and organizational culture.
+- [Edge Appliance series](https://lmilbaum.substack.com/p/it-started-with-a-kubernetes-upgrade): eight articles on building and delivering software for air-gapped edge appliances.
 - [Edge Appliance glossary](docs/edge-appliance/glossary.md)
 - [Tools I Investigate](docs/tools/index.md): my hands-on notes on the tools I investigate, each with its status and last-updated date.
 
