@@ -33,6 +33,11 @@ grep -q 'href="/docs/edge-appliance/glossary.html"' <<<"$(section "Platform Engi
 test -f "$site/docs/edge-appliance/glossary.html" \
   || fail "glossary page was not built"
 
+grep -q 'href="https://lmilbaum.substack.com/"' <<<"$(section "Platform Engineering")" \
+  || fail "blog link missing from Platform Engineering"
+grep -q 'href="https://lmilbaum.substack.com/p/it-started-with-a-kubernetes-upgrade"' <<<"$(section "Platform Engineering")" \
+  || fail "Edge Appliance series link missing from Platform Engineering"
+
 grep -q 'href="https://github.com/lioramilbaum/projectmesh"' <<<"$(section "AI")" \
   || fail "projectmesh link missing from AI"
 
