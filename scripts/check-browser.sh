@@ -297,7 +297,8 @@ function builtPages(dir, base = '') {
   for (const entry of fs.readdirSync(path.join(dir, base), { withFileTypes: true })) {
     const rel = base ? `${base}/${entry.name}` : entry.name;
     if (entry.isDirectory()) out.push(...builtPages(dir, rel));
-    else if (entry.name.endsWith('.html')) out.push(rel);
+    // Google's verification file is one line of text, not a page (scripts/check-site.sh checks it).
+    else if (entry.name.endsWith('.html') && rel !== 'google9a14f9e1fffbdea8.html') out.push(rel);
   }
   return out.sort();
 }
