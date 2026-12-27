@@ -83,11 +83,11 @@ jobs:
           fi
 
       - name: Set up uv
-        # uv is pinned so `uv sync --locked` behaves the same on every run; Renovate moves this version.
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        # uv is pinned in mise.toml so `uv sync --locked` behaves the same on every run; Renovate moves it.
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
         with:
-          version: "0.14.0"
-          enable-cache: false
+          version: "2026.12.16"
+          cache: false
 
       - name: Test story.py
         # The uv sync inside is the only network step; the tests and the coverage gate run offline.
