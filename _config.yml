@@ -9,6 +9,14 @@ plugins:
   # Writes sitemap.xml and a robots.txt that names it, on every build. It leaves out 404.html.
   - jekyll-sitemap
 
+# Google Search Console reads this file to confirm the owner; it is not a page, so it stays out
+# of sitemap.xml. Deleting it would undo the verification.
+defaults:
+  - scope:
+      path: google9a14f9e1fffbdea8.html
+    values:
+      sitemap: false
+
 relative_links:
   enabled: true
   collections: true

@@ -526,8 +526,13 @@ done
 shared_block() { sed -n '/Shared by both layouts (AGENTS.md rule 4)/,/End of the shared block\./p' "$1"; }
 # A find that cannot read part of the site fails here, not as a shorter list that passes.
 listing=$(cd "$site" && find . -name '*.html' -type f) || fail "cannot list the built pages under $site; find failed"
+# Google's verification file is not a page: Search Console needs exactly this one line, so the page
+# checks below skip it. The sitemap check still fails if the sitemap lists it.
+google_file=google9a14f9e1fffbdea8.html
+[[ "$(cat "$site/$google_file" 2>/dev/null)" == "google-site-verification: $google_file" ]] \
+  || fail "Google verification file is missing or changed: $google_file" "$google_file"
 built=()
-while IFS= read -r rel; do if [[ -n "$rel" ]]; then built+=("${rel#./}"); fi; done <<<"$(LC_ALL=C sort <<<"$listing")"
+while IFS= read -r rel; do if [[ -n "$rel" && "$rel" != "./$google_file" ]]; then built+=("${rel#./}"); fi; done <<<"$(LC_ALL=C sort <<<"$listing")"
 (( ${#built[@]} > 0 )) || fail "no built HTML pages under $site"
 for need in index.html docs/edge-appliance/glossary.html docs/qodo-software-factory-hackathon/index.html docs/shipped-26/index.html docs/tools/index.html 404.html; do
   [[ " ${built[*]} " == *" $need "* ]] || fail "required page not built: $need"
