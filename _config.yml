@@ -6,6 +6,8 @@ baseurl: ""
 
 plugins:
   - jekyll-relative-links
+  # Writes sitemap.xml and a robots.txt that names it, on every build. It leaves out 404.html.
+  - jekyll-sitemap
 
 relative_links:
   enabled: true

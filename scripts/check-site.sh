@@ -558,4 +558,34 @@ for p in "${skip_pages[@]}"; do
     || fail "shared CSS block in $name differs from the homepage's; _layouts/home.html and _layouts/docs.html must carry the same block" "$layout"
 done
 
+# Search engines: every built page except 404.html names its own address as canonical (the
+# layouts), and sitemap.xml lists exactly those addresses (jekyll-sitemap). robots.txt points to
+# the sitemap and blocks nothing. The 404 page is served at any missing address, so it has neither.
+sitemap="$site/sitemap.xml"
+test -s "$sitemap" || fail "sitemap.xml was not built" _config.yml
+expected_urls=()
+for rel in "${built[@]}"; do
+  layout=_layouts/docs.html; [[ "$rel" == index.html ]] && layout=_layouts/home.html
+  canonicals=$(grep -oE '<link rel="canonical"[^>]*>' "$site/$rel" || true)
+  if [[ "$rel" == 404.html ]]; then
+    [[ -z "$canonicals" ]] || fail "404.html must not have a canonical link" "$layout"
+    continue
+  fi
+  url="https://lioramilbaum.com/$rel"
+  [[ "$url" == */index.html ]] && url=${url%index.html}
+  [[ "$canonicals" == "<link rel=\"canonical\" href=\"$url\">" ]] \
+    || fail "$rel needs exactly one canonical link, to $url (got: ${canonicals//$'\n'/ })" "$layout"
+  expected_urls+=("$url")
+done
+listed=$(grep -oE '<loc>[^<]*</loc>' "$sitemap" | sed -E 's/<[^>]*>//g' | LC_ALL=C sort || true)
+[[ "$listed" == "$(printf '%s\n' "${expected_urls[@]}" | LC_ALL=C sort)" ]] \
+  || fail "sitemap.xml does not list exactly the built pages (got: ${listed//$'\n'/ })" _config.yml
+robots="$site/robots.txt"
+test -s "$robots" || fail "robots.txt was not built" _config.yml
+grep -Fxq 'Sitemap: https://lioramilbaum.com/sitemap.xml' "$robots" \
+  || fail "robots.txt does not name the sitemap" _config.yml
+if grep -Eqi '^[[:space:]]*disallow:[[:space:]]*[^[:space:]]' "$robots"; then
+  fail "robots.txt blocks part of the site" _config.yml
+fi
+
 echo "Homepage checks passed"
