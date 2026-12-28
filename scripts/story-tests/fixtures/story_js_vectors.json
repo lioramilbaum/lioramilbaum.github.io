@@ -1,8 +1,8 @@
 {
   "source": {
     "path": ".claude/workflows/story.js",
-    "blob": "01c03d437ddb1af0f1262639aeaa187cd1ec95e1",
-    "node": "v26.13.1"
+    "blob": "76ef41ccd89d1f716c1ae6003a4983558233079d",
+    "node": "v26.15.1"
   },
   "whitespace": [
     9,

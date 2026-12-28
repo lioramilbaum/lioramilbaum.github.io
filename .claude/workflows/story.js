@@ -205,7 +205,7 @@ gh issue create --repo ${REPO} --assignee ${OWNER} --title "$(cat <title-file>)"
 
 Rules:
 - Never return a number or url that gh did not print.
-- Add no labels. Never add ready-for-agent: it starts the agent run.
+- Add no labels.
 - Run no gh command other than the two above, and file one issue at most.
 - Change no file in the repository, and start no work on the issue (no branch, no PR, no comment).
 

@@ -2,6 +2,7 @@
 # Tests the homepage's LinkedIn followers line (AGENTS.md rule 3) against _data/linkedin.yml variants.
 # Each case builds a copy of this checkout with its own data, then runs check-site.sh on the result:
 # valid data shows the line and passes, invalid data hides it and fails naming the missing line.
+# Also tests build-site.sh's directory argument, its default directory and its image tag against a docker stub.
 # Needs Docker and no network (build-site.sh); CI runs it in check-site.yml.
 #
 # Usage: scripts/test-site.sh
@@ -83,8 +84,44 @@ case_run "other keys starting with followers are ignored" $'followers_x: 5\nfoll
 case_run "indented followers line hides the line" $'  followers: 29572\n  as_of: 2026-11-16' hidden ''
 case_run "no trailing newline shows the line" $'followers: 29572\nas_of: 2026-11-16' shown '29,572 LinkedIn followers · as of Nov 16, 2026' nonl
 
+# build-site.sh's directory argument, its default and its image tag, against a docker stub: "docker info"
+# succeeds, and "docker run" records its arguments, one per line, in $DOCKER_ARGV.
+mkdir -p "$tmp/bin" "$tmp/other/.github/workflows"
+cat > "$tmp/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+[[ "$1" == run ]] || exit 0
+printf '%s\n' "$@" > "$DOCKER_ARGV"
+STUB
+chmod +x "$tmp/bin/docker"
+sed 's|@[0-9a-f]\{40\} # v[0-9][0-9.]*|@0000000000000000000000000000000000000000 # v9.9.9|' \
+  "$root/.github/workflows/check-site.yml" > "$tmp/other/.github/workflows/check-site.yml"
+grep -q 'jekyll-build-pages@0\{40\} # v9\.9\.9' "$tmp/other/.github/workflows/check-site.yml" \
+  || { echo "error: the build-site.sh fixture has no v9.9.9 image tag" >&2; exit 1; }
+
+# build_case NAME WANT_DIR [SITE_DIR]: the copy's build-site.sh, run from another directory, mounts WANT_DIR
+# and uses the image tag of its own checkout.
+build_case() {
+  local name=$1 want out code=0 argv="$tmp/docker.argv"
+  want=$(cd "$2" && pwd)
+  shift 2
+  rm -f "$argv"
+  out=$(cd "$tmp" && DOCKER_ARGV="$argv" PATH="$tmp/bin:$PATH" "$tmp/copy/scripts/build-site.sh" "$@" 2>&1) || code=$?
+  (( code == 0 )) || { fail_case "$name" "build-site.sh exited $code: $out"; return; }
+  [[ -f "$argv" ]] || { fail_case "$name" "build-site.sh never called docker run"; return; }
+  grep -Fxq -- "$want:/github/workspace" "$argv" \
+    || { fail_case "$name" "docker run does not mount $want: $(tr '\n' ' ' < "$argv")"; return; }
+  if ! grep -Eq '^ghcr\.io/actions/jekyll-build-pages:v[0-9]' "$argv" || grep -Fq 'v9.9.9' "$argv"; then
+    fail_case "$name" "the image tag is not from the script's own checkout: $(tail -n 1 "$argv")"
+    return
+  fi
+  pass "$name"
+}
+
+build_case "build-site.sh with no argument builds its own checkout" "$tmp/copy"
+build_case "build-site.sh with an argument builds that directory, with its own checkout's image" "$tmp/other" "$tmp/other"
+
 if (( failures > 0 )); then
-  echo "$failures LinkedIn followers case(s) failed"
+  echo "$failures case(s) failed"
   exit 1
 fi
-echo "All LinkedIn followers cases passed"
+echo "All site cases passed"
