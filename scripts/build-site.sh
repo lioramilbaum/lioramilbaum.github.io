@@ -5,7 +5,7 @@
 #
 # Usage: scripts/build-site.sh [SITE_DIR]
 # SITE_DIR (default: this checkout) is built into its own _site. The image tag is read from this
-# script's checkout, so the agent runner (scripts/agent-run.sh) builds a PR's clone with main's copy.
+# script's checkout, not from SITE_DIR; scripts/test-site.sh builds its copies this way.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)

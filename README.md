@@ -58,7 +58,7 @@ I'm Liora Milbaum, a platform engineering architect working across DevOps, AI an
 
   **Problem:** can agents, rules and checks build and ship a real site, with evidence for every change?
 
-  **My contribution:** I'm building that factory for lioramilbaum.com in Qodo's 30-day hackathon: the rules every change follows, the CI checks, and an agent runner that turns a labelled issue into a pull request.
+  **My contribution:** I'm building that factory for lioramilbaum.com in Qodo's 30-day hackathon: the rules every change follows, the CI checks, and an agent runner, since retired, that turned a labelled issue into a pull request.
 
   **Outcome so far:** each merged pull request got a delivery doc with its evidence during the hackathon, and my daily submissions are linked from the hackathon page.
 

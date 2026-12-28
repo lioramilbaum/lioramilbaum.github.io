@@ -35,8 +35,9 @@ jobs:
         shell: bash
         run: bash scripts/check-site.sh _site
 
-      - name: Test the LinkedIn followers line
-        # Docker, the Jekyll image the build step pulled, no network: each case builds a copy of the checkout.
+      - name: Test the followers line and build-site.sh
+        # Docker, the Jekyll image the build step pulled, no network: each followers case builds a copy of
+        # the checkout. The build-site.sh cases use a docker stub.
         shell: bash
         run: bash scripts/test-site.sh
 
@@ -59,17 +60,6 @@ jobs:
           else
             bash scripts/check-browser.sh _site
           fi
-
-      - name: Install jq
-        # scripts/test-agent.sh's gh stub and the runner it tests use jq.
-        shell: bash
-        run: command -v jq >/dev/null || { sudo apt-get update && sudo apt-get install -y jq; }
-
-      - name: Test the agent runner
-        # Offline: scripts/agent-run.sh against stubs of docker, gh, claude and the checks,
-        # and build-site.sh's directory argument against a docker stub.
-        shell: bash
-        run: bash scripts/test-agent.sh
 
       - name: Snapshot script test
         # Runs only when this PR changes scripts/snapshot-site.sh, which includes

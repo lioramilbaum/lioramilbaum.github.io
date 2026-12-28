@@ -34,7 +34,7 @@ When I read back Qodo's reviews of six pull requests, five had the same bug in d
 
 ### What doesn't work yet
 
-- The agent that starts from a labelled ticket is not allowed to touch workflow files, so those tickets boomerang back to me.
+- The agent that started from a labelled ticket was not allowed to touch workflow files, so those tickets boomeranged back to me. I have since retired it.
 - The reviewer can skip a change it judges trivial, even when I ask again. When it said so, my gate kept the change pending (pull requests that only changed delivery docs, not the doc template, passed). After a new push, a skip could go unsaid and the gate passed it. I filed [a ticket for that](https://github.com/lioramilbaum/lioramilbaum.github.io/issues/67). Of course I did.
 - That status check was only advisory. GitHub would still have let me merge on red, and making it a required check was on my list.
 - I merge every change myself. That one is on purpose.
