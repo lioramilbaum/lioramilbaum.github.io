@@ -1,4 +1,2 @@
 _site/
 _snapshots/
-# Python bytecode from the story.py tests (scripts/test-story.sh).
-__pycache__/
