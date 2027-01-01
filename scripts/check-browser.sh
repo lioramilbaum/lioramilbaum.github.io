@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Browser checks of the built site (AGENTS.md rule 8) on the homepage, the glossary, the
 # hackathon page and the Tools I Investigate index. Hackathon page: JavaScript off, no
-# off-site requests, one LinkedIn share link with the exact href and text, its contrast
-# in light and dark mode, and the computed styles of the share block. Every page: the
-# skip link, the focus outline in light and dark mode, reflow at 320 px and at 200% zoom,
-# and reduced motion. The homepage's screenshot must not change for the skip link (rule 7).
+# off-site requests, a Share button that opens a list with one LinkedIn link (exact href
+# and text), by keyboard and by pointer, the contrast of both in light and dark mode, and
+# the computed styles of the share block. Every page: the skip link, the focus outline in
+# light and dark mode, reflow at 320 px and at 200% zoom, and reduced motion. The
+# homepage's screenshot must not change for the skip link (rule 7).
 # Playwright runs in the image pinned in snapshot-site.sh. Its npm package comes from
 # scripts/check-browser/package-lock.json (npm ci, so the tarballs are pinned by
 # lockfile integrity), and the lockfile's version must match the image's. The site is
@@ -124,6 +125,43 @@ async function withPage(browser, origin, colorScheme, fn, opts = {}) {
   }
 }
 
+// The share block's parts: the <details>, its <summary> button and the LinkedIn link in the list.
+const shareParts = (page) => ({
+  details: page.locator('details.share'),
+  button: page.locator('details.share > summary'),
+  link: page.locator('a[href*="share-offsite"]'),
+});
+
+// Whether the page has exactly one of each part. pageChecks reports the ones it does not.
+async function hasShareParts(parts) {
+  for (const loc of Object.values(parts)) {
+    if ((await loc.count()) !== 1) return false;
+  }
+  return true;
+}
+
+// Opens the list as a keyboard user does: Tab from the top of the page, through the body's
+// links, until the share button has focus, then Enter. True only when the list is open. Tab
+// focus is what :focus-visible is for; locator.focus() also matched it in a probe on
+// Chromium, so this is the stricter of the two.
+async function openShare(page, parts) {
+  let focused = false;
+  for (let i = 0; i < 50 && !focused; i++) {
+    await page.keyboard.press('Tab');
+    focused = await parts.button.evaluate((el) => el === document.activeElement);
+  }
+  if (!focused) {
+    problem('share button cannot be reached with Tab', layoutFile);
+    return false;
+  }
+  await page.keyboard.press('Enter');
+  if (!(await parts.details.evaluate((el) => el.open))) {
+    problem('Enter on the share button does not open the list', layoutFile);
+    return false;
+  }
+  return true;
+}
+
 async function pageChecks(browser, origin) {
   await withPage(browser, origin, 'light', async (page) => {
     const resp = await page.goto(origin + pagePath, { waitUntil: 'load' });
@@ -132,17 +170,41 @@ async function pageChecks(browser, origin) {
 
     if ((await page.locator('script').count()) !== 0) problem('hackathon page has a <script>', pageFile);
 
-    const share = page.locator('a[href*="share-offsite"]');
-    const shares = await share.count();
-    if (shares !== 1) {
-      problem(`share link missing: expected one a[href*="share-offsite"], found ${shares}`, layoutFile);
+    const parts = shareParts(page);
+    const { details, button, link } = parts;
+    if (!(await hasShareParts(parts))) {
+      problem(`share block incomplete: expected one details.share, one summary in it and one a[href*="share-offsite"], found ${await details.count()}, ${await button.count()} and ${await link.count()}`, layoutFile);
       return;
     }
-    const href = await share.getAttribute('href');
-    if (href !== shareHref) problem(`share href is not ${shareHref} (got ${href})`, layoutFile);
-    if (!(await share.isVisible())) problem('share link is not visible', layoutFile);
-    const text = (await share.innerText()).trim();
-    if (text !== 'Share on LinkedIn') problem(`share link text is "${text}", not "Share on LinkedIn"`, layoutFile);
+
+    // Closed: the button shows, named by its text alone, and the link does not.
+    need(await button.isVisible(), 'share button is not visible');
+    const name = (await button.innerText()).trim();
+    need(name === 'Share', `share button text is "${name}", not "Share"`);
+    need(!(await link.isVisible()), 'LinkedIn link is visible before the share list is opened');
+    for (const attr of ['aria-label', 'aria-labelledby', 'title']) {
+      need((await button.getAttribute(attr)) === null, `share button has ${attr}; its text is its name`);
+    }
+    need((await button.locator('svg[aria-hidden="true"]').count()) === 1, 'share button does not have one aria-hidden svg icon');
+    need(!/linkedin/i.test(await button.evaluate((el) => el.outerHTML)), 'share button carries LinkedIn branding');
+
+    if (!(await openShare(page, parts))) return;
+
+    // Open: one entry, the LinkedIn link.
+    const entries = await details.locator('li').count();
+    const links = await details.locator('a').count();
+    need(entries === 1 && links === 1, `share list needs exactly one entry: found ${entries} items and ${links} links`);
+    need(await link.isVisible(), 'LinkedIn link is not visible when the share list is open');
+    const text = (await link.innerText()).trim();
+    need(text === 'LinkedIn', `share entry text is "${text}", not "LinkedIn"`);
+    for (const [attr, want] of [['href', shareHref], ['target', '_blank'], ['rel', 'noopener noreferrer']]) {
+      const got = await link.getAttribute(attr);
+      need(got === want, `LinkedIn link ${attr} is not ${want} (got ${got})`);
+    }
+
+    // The pointer works too: a click on the button closes the open list.
+    await button.click();
+    need(!(await link.isVisible()), 'a click on the share button does not close the open list');
   });
 }
 
@@ -166,85 +228,88 @@ const luminance = (c) => {
 async function contrastCheck(browser, origin, scheme) {
   await withPage(browser, origin, scheme, async (page) => {
     await page.goto(origin + pagePath, { waitUntil: 'load' });
-    const share = page.locator('a[href*="share-offsite"]');
-    if ((await share.count()) !== 1) return;  // pageChecks reports the missing link
-    const styles = await share.evaluate((el) => {
-      const backgrounds = [];
-      for (let n = el; n; n = n.parentElement) backgrounds.push(getComputedStyle(n).backgroundColor);
-      return { color: getComputedStyle(el).color, backgrounds };
-    });
+    const parts = shareParts(page);
+    if (!(await hasShareParts(parts))) return;  // pageChecks reports the missing part
+    if (!(await openShare(page, parts))) return;
+    for (const [name, loc] of [['share button', parts.button], ['LinkedIn link', parts.link]]) {
+      const styles = await loc.evaluate((el) => {
+        const backgrounds = [];
+        for (let n = el; n; n = n.parentElement) backgrounds.push(getComputedStyle(n).backgroundColor);
+        return { color: getComputedStyle(el).color, backgrounds };
+      });
 
-    const fg = parse(styles.color);
-    let translucent = fg.a > 0 && fg.a < 1;
-    // The first opaque background, nearest first. Transparent layers are skipped.
-    // No opaque one means the page is white.
-    let bg = { r: 255, g: 255, b: 255, a: 1 };
-    for (const s of styles.backgrounds) {
-      const c = parse(s);
-      if (c.a === 0) continue;
-      if (c.a < 1) {
-        translucent = true;
+      const fg = parse(styles.color);
+      let translucent = fg.a > 0 && fg.a < 1;
+      // The first opaque background, nearest first. Transparent layers are skipped.
+      // No opaque one means the page is white.
+      let bg = { r: 255, g: 255, b: 255, a: 1 };
+      for (const s of styles.backgrounds) {
+        const c = parse(s);
+        if (c.a === 0) continue;
+        if (c.a < 1) {
+          translucent = true;
+          continue;
+        }
+        bg = c;
+        break;
+      }
+      if (translucent) {
+        problem(`cannot check ${name} contrast: translucent colour in ${scheme} mode`, layoutFile);
         continue;
       }
-      bg = c;
-      break;
-    }
-    if (translucent) {
-      problem(`cannot check contrast: translucent colour in ${scheme} mode`, layoutFile);
-      return;
-    }
 
-    const hi = Math.max(luminance(fg), luminance(bg));
-    const lo = Math.min(luminance(fg), luminance(bg));
-    const ratio = (hi + 0.05) / (lo + 0.05);
-    if (ratio < 4.5) {
-      problem(`share link contrast below 4.5:1 in ${scheme} mode: ${ratio.toFixed(2)} (${styles.color} on rgb(${bg.r}, ${bg.g}, ${bg.b}))`, layoutFile);
+      const hi = Math.max(luminance(fg), luminance(bg));
+      const lo = Math.min(luminance(fg), luminance(bg));
+      const ratio = (hi + 0.05) / (lo + 0.05);
+      if (ratio < 4.5) {
+        problem(`${name} contrast below 4.5:1 in ${scheme} mode: ${ratio.toFixed(2)} (${styles.color} on rgb(${bg.r}, ${bg.g}, ${bg.b}))`, layoutFile);
+      }
     }
   });
 }
 
 // Computed styles of the share block in _layouts/docs.html. Every declaration in the
-// block is checked through its computed value, so a removed or changed rule fails.
+// block is checked through its computed value, so a removed or changed rule fails. The one
+// exception is the ::-webkit-details-marker rule, which is for Safari: check-site.sh reads it.
+// The button is read at rest first, because keyboard focus underlines it.
 async function shareStyleChecks(browser, origin, scheme) {
   await withPage(browser, origin, scheme, async (page) => {
     await page.goto(origin + pagePath, { waitUntil: 'load' });
-    const share = page.locator('a[href*="share-offsite"]');
-    if ((await share.count()) !== 1) return;  // pageChecks reports the missing link
-    const para = page.locator('p.share');
-    const svg = share.locator('svg');
+    const parts = shareParts(page);
+    if (!(await hasShareParts(parts))) return;  // pageChecks reports the missing part
+    const { details, button, link } = parts;
+    const svg = button.locator('svg');
+    const list = details.locator('ul');
     const computed = (loc, names) => loc.evaluate((el, props) => {
       const cs = getComputedStyle(el);
       return Object.fromEntries(props.map((p) => [p, cs[p]]));
     }, names);
     const expected = scheme === 'dark' ? 'rgb(88, 166, 255)' : 'rgb(3, 102, 214)';
 
-    const a = await computed(share, [
+    const b = await computed(button, [
       'display', 'alignItems', 'columnGap', 'rowGap', 'paddingTop', 'paddingLeft',
       'borderTopWidth', 'borderTopStyle', 'borderTopColor', 'borderTopLeftRadius',
-      'fontWeight', 'textDecorationLine', 'color',
+      'cursor', 'fontWeight', 'textDecorationLine', 'color',
     ]);
-    need(a.display === 'inline-flex', `share link display is "${a.display}", not inline-flex (.share a)`);
-    need(a.alignItems === 'center', `share link align-items is "${a.alignItems}", not center (.share a)`);
-    need(parseFloat(a.columnGap) > 0, `share link column-gap is "${a.columnGap}", not above 0 (.share a gap)`);
-    need(parseFloat(a.rowGap) > 0, `share link row-gap is "${a.rowGap}", not above 0 (.share a gap)`);
-    need(parseFloat(a.paddingTop) > 0, `share link padding-top is "${a.paddingTop}", not above 0 (.share a padding)`);
-    need(parseFloat(a.paddingLeft) > 0, `share link padding-left is "${a.paddingLeft}", not above 0 (.share a padding)`);
-    need(parseFloat(a.borderTopWidth) > 0 && a.borderTopStyle === 'solid',
-      `share link border is ${a.borderTopWidth} ${a.borderTopStyle}, not a solid border above 0 (.share a border)`);
-    need(a.borderTopColor === a.color,
-      `share link border colour is ${a.borderTopColor}, not the link colour ${a.color} (.share a border currentColor)`);
-    need(parseFloat(a.borderTopLeftRadius) > 0, `share link border-radius is "${a.borderTopLeftRadius}", not above 0 (.share a)`);
-    need(parseInt(a.fontWeight, 10) >= 600, `share link font-weight is "${a.fontWeight}", not at least 600 (.share a)`);
-    need(a.color === expected, `share link colour is ${a.color} in ${scheme} mode, not ${expected} (.share a)`);
-    need(a.textDecorationLine === 'none',
-      `share link text-decoration-line at rest is "${a.textDecorationLine}", not none (.share a)`);
+    need(b.display === 'inline-flex', `share button display is "${b.display}", not inline-flex (.share summary)`);
+    need(b.alignItems === 'center', `share button align-items is "${b.alignItems}", not center (.share summary)`);
+    need(parseFloat(b.columnGap) > 0, `share button column-gap is "${b.columnGap}", not above 0 (.share summary gap)`);
+    need(parseFloat(b.rowGap) > 0, `share button row-gap is "${b.rowGap}", not above 0 (.share summary gap)`);
+    need(parseFloat(b.paddingTop) > 0, `share button padding-top is "${b.paddingTop}", not above 0 (.share summary padding)`);
+    need(parseFloat(b.paddingLeft) > 0, `share button padding-left is "${b.paddingLeft}", not above 0 (.share summary padding)`);
+    need(parseFloat(b.borderTopWidth) > 0 && b.borderTopStyle === 'solid',
+      `share button border is ${b.borderTopWidth} ${b.borderTopStyle}, not a solid border above 0 (.share summary border)`);
+    need(b.borderTopColor === b.color,
+      `share button border colour is ${b.borderTopColor}, not the button colour ${b.color} (.share summary border currentColor)`);
+    need(parseFloat(b.borderTopLeftRadius) > 0, `share button border-radius is "${b.borderTopLeftRadius}", not above 0 (.share summary)`);
+    need(b.cursor === 'pointer', `share button cursor is "${b.cursor}", not pointer (.share summary)`);
+    need(parseInt(b.fontWeight, 10) >= 600, `share button font-weight is "${b.fontWeight}", not at least 600 (.share summary)`);
+    need(b.color === expected, `share button colour is ${b.color} in ${scheme} mode, not ${expected} (.share summary)`);
+    need(b.textDecorationLine === 'none',
+      `share button text-decoration-line at rest is "${b.textDecorationLine}", not none (.share summary)`);
 
-    if ((await para.count()) !== 1) {
-      problem('share paragraph p.share is missing', layoutFile);
-    } else {
-      const p = await computed(para, ['marginTop']);
-      need(parseFloat(p.marginTop) > 0, `share paragraph margin-top is "${p.marginTop}", not above 0 (.share)`);
-    }
+    const d = await computed(details, ['marginTop']);
+    need(parseFloat(d.marginTop) > 0, `share block margin-top is "${d.marginTop}", not above 0 (.share)`);
 
     if ((await svg.count()) !== 1) {
       problem('share icon svg is missing', layoutFile);
@@ -254,33 +319,61 @@ async function shareStyleChecks(browser, origin, scheme) {
       need(!!box && box.width > 0 && box.height > 0 && box.width <= 24 && box.height <= 24,
         `share icon is ${size} CSS px, not above 0 and at most 24x24 (.share svg)`);
       const s = await computed(svg, ['fill']);
-      need(s.fill === a.color, `share icon fill is ${s.fill}, not the link colour ${a.color} (.share svg currentColor)`);
+      need(s.fill === b.color, `share icon fill is ${s.fill}, not the button colour ${b.color} (.share svg currentColor)`);
     }
 
-    // Hover: .share a:hover underlines the link.
-    await share.hover();
-    const hover = await computed(share, ['textDecorationLine']);
+    // Hover underlines the button (.share summary:hover).
+    await button.hover();
+    const hover = await computed(button, ['textDecorationLine']);
     need(hover.textDecorationLine === 'underline',
-      `share link text-decoration-line on hover is "${hover.textDecorationLine}", not underline (.share a:hover)`);
+      `share button text-decoration-line on hover is "${hover.textDecorationLine}", not underline (.share summary:hover)`);
     await page.mouse.move(0, 0);
 
-    // Keyboard focus: Tab from the top of the page, through the body's links, until the
-    // share link has focus. Tab focus is what :focus-visible is for; locator.focus() also
-    // matched it in a probe on Chromium, so this is the stricter of the two.
-    let focused = false;
-    for (let i = 0; i < 50 && !focused; i++) {
-      await page.keyboard.press('Tab');
-      focused = await share.evaluate((el) => el === document.activeElement);
-    }
-    if (!focused) {
-      problem('share link cannot be reached with Tab', layoutFile);
+    // Keyboard focus underlines the button, and the list opens.
+    if (!(await openShare(page, parts))) return;
+    need(await button.evaluate((el) => el.matches(':focus-visible')),
+      'share button is focused but :focus-visible does not match (.share summary:focus-visible)');
+    const focus = await computed(button, ['textDecorationLine']);
+    need(focus.textDecorationLine === 'underline',
+      `share button text-decoration-line on keyboard focus is "${focus.textDecorationLine}", not underline (.share summary:focus-visible)`);
+
+    if ((await list.count()) !== 1) {
+      problem('share list ul is missing', layoutFile);
     } else {
-      need(await share.evaluate((el) => el.matches(':focus-visible')),
-        'share link is focused but :focus-visible does not match (.share a:focus-visible)');
-      const focus = await computed(share, ['textDecorationLine']);
-      need(focus.textDecorationLine === 'underline',
-        `share link text-decoration-line on keyboard focus is "${focus.textDecorationLine}", not underline (.share a:focus-visible)`);
+      const u = await computed(list, ['marginTop', 'listStyleType']);
+      need(parseFloat(u.marginTop) > 0, `share list margin-top is "${u.marginTop}", not above 0 (.share ul)`);
+      need(u.listStyleType === 'none', `share list list-style-type is "${u.listStyleType}", not none (.share ul)`);
     }
+
+    // The link at rest, before Tab reaches it.
+    const a = await computed(link, ['display', 'paddingTop', 'paddingLeft', 'fontWeight', 'textDecorationLine', 'color']);
+    need(a.display === 'inline-block', `LinkedIn link display is "${a.display}", not inline-block (.share a)`);
+    need(parseFloat(a.paddingTop) > 0, `LinkedIn link padding-top is "${a.paddingTop}", not above 0 (.share a padding)`);
+    need(parseFloat(a.paddingLeft) > 0, `LinkedIn link padding-left is "${a.paddingLeft}", not above 0 (.share a padding)`);
+    need(parseInt(a.fontWeight, 10) >= 600, `LinkedIn link font-weight is "${a.fontWeight}", not at least 600 (.share a)`);
+    need(a.color === expected, `LinkedIn link colour is ${a.color} in ${scheme} mode, not ${expected} (.share a)`);
+    need(a.textDecorationLine === 'none',
+      `LinkedIn link text-decoration-line at rest is "${a.textDecorationLine}", not none (.share a)`);
+
+    await link.hover();
+    const linkHover = await computed(link, ['textDecorationLine']);
+    need(linkHover.textDecorationLine === 'underline',
+      `LinkedIn link text-decoration-line on hover is "${linkHover.textDecorationLine}", not underline (.share a:hover)`);
+    await page.mouse.move(0, 0);
+
+    // One more Tab reaches the link. focusOutlineChecks skips it, because the list is closed
+    // there, so its outline is checked here.
+    await page.keyboard.press('Tab');
+    if (!(await link.evaluate((el) => el === document.activeElement))) {
+      problem('Tab from the open share button does not reach the LinkedIn link', layoutFile);
+      return;
+    }
+    need(await link.evaluate((el) => el.matches(':focus-visible')),
+      'LinkedIn link is focused but :focus-visible does not match (.share a:focus-visible)');
+    const linkFocus = await computed(link, ['textDecorationLine']);
+    need(linkFocus.textDecorationLine === 'underline',
+      `LinkedIn link text-decoration-line on keyboard focus is "${linkFocus.textDecorationLine}", not underline (.share a:focus-visible)`);
+    outlineChecks(await page.evaluate(focusedInfo), scheme, { url: pagePath, layout: layoutFile });
   });
 }
 

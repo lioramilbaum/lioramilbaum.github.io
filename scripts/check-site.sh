@@ -311,24 +311,37 @@ grep -Fq 'href="https://github.com/lioramilbaum/lioramilbaum.github.io/issues/67
   || fail "hackathon page: link to issues/67 is missing from What doesn't work yet" "$hackathon_md"
 
 share='https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Flioramilbaum.com%2Fdocs%2Fqodo-software-factory-hackathon%2F'
-# Assumes the anchor sits on one line, which _layouts/docs.html keeps on purpose.
-share_anchor=$(grep -o '<a [^>]*share-offsite[^>]*>.*</a>' "$hackathon" || true)
-if [[ -z "$share_anchor" ]]; then
-  fail "LinkedIn share link missing or mis-encoded" "$hackathon_md"
+# One closed <details class="share">: a generic Share button and a list of networks. Assumes the
+# <summary> and each entry's anchor sit on one line, which _layouts/docs.html keeps on purpose.
+share_block=$(sed -n '/<details class="share">/,/<\/details>/p' "$hackathon")
+[[ -n "$share_block" ]] || fail "share button missing: no closed <details class=\"share\"> on the hackathon page" _layouts/docs.html
+share_count=$(grep -o 'class="share"' "$hackathon" | wc -l || true)
+(( share_count == 1 )) || fail "hackathon page has $share_count share blocks, not 1" _layouts/docs.html
+share_button=$(grep -o '<summary>.*</summary>' <<<"$share_block" || true)
+[[ "$share_button" == *'<svg aria-hidden="true"'* ]] || fail "share button has no aria-hidden svg icon" _layouts/docs.html
+share_nodes=$(grep -o '<circle' <<<"$share_button" | wc -l || true)
+(( share_nodes == 3 )) || fail "share icon is not the three connected nodes" _layouts/docs.html
+if grep -qi 'linkedin' <<<"$share_button"; then
+  fail "share button carries LinkedIn branding" _layouts/docs.html
 fi
+# The tag has no attributes, so the text left without the icon is the accessible name.
+share_text="${share_button%%<svg*}${share_button#*</svg>}"
+[[ "$share_text" == '<summary>Share</summary>' ]] || fail "share button's name is not 'Share': $share_text" _layouts/docs.html
+share_entries=$(grep -o '<li' <<<"$share_block" | wc -l || true)
+share_links=$(grep -o '<a ' <<<"$share_block" | wc -l || true)
+share_urls=$(grep -o 'share-offsite' "$hackathon" | wc -l || true)
+(( share_entries == 1 && share_links == 1 && share_urls == 1 )) \
+  || fail "share list needs exactly one entry: found $share_entries items, $share_links links, $share_urls share URLs on the page" _layouts/docs.html
+share_anchor=$(grep -o '<a [^>]*>[^<]*</a>' <<<"$share_block" || true)
 share_tag="${share_anchor%%>*}>"
-share_text="${share_anchor#*>}"
-share_text="${share_text%%</a>*}"
-# Drop the icon's <svg>...</svg> so a <title> inside it cannot satisfy the text check.
-share_text="${share_text%%<svg*}${share_text#*</svg>}"
-grep -Fq "href=\"$share\"" <<<"$share_tag" || fail "LinkedIn share link missing or mis-encoded" "$hackathon_md"
-for attr in 'target="_blank"' 'rel="noopener noreferrer"' 'aria-label="Share on LinkedIn'; do
-  grep -Fq "$attr" <<<"$share_tag" || fail "LinkedIn share link lacks $attr" "$hackathon_md"
+for attr in "href=\"$share\"" 'target="_blank"' 'rel="noopener noreferrer"' 'aria-label="LinkedIn (opens in a new tab)"'; do
+  grep -Fq "$attr" <<<"$share_tag" || fail "LinkedIn share entry lacks $attr" _layouts/docs.html
 done
-[[ "$share_text" == *"Share on LinkedIn"* ]] \
-  || fail "LinkedIn share link has no visible 'Share on LinkedIn' text" "$hackathon_md"
+[[ "$share_anchor" == *'>LinkedIn</a>' ]] || fail "share entry's text is not 'LinkedIn'" _layouts/docs.html
+grep -Fq '.share summary::-webkit-details-marker { display: none; }' "$hackathon" \
+  || fail "share button does not hide Safari's disclosure triangle" _layouts/docs.html
 
-if grep -Eq 'share-offsite|\.share[ {]' "$site/docs/edge-appliance/glossary.html"; then
+if grep -Eq 'share-offsite|\.share[ {]|class="share"' "$site/docs/edge-appliance/glossary.html"; then
   fail "share button rendered on a page that did not opt in" _layouts/docs.html
 fi
 
