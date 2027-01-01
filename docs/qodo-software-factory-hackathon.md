@@ -4,7 +4,7 @@ title: Qodo Software Factory Hackathon
 description: "I'm building a software factory for lioramilbaum.com in Qodo's Build a Software Factory in 30 Days hackathon, Nov 2 – Dec 2, 2026."
 image: /assets/images/profile.jpg
 permalink: /docs/qodo-software-factory-hackathon/
-share_on_linkedin: true
+share: true
 ---
 
 # Building a software factory in Qodo's hackathon
